@@ -692,7 +692,7 @@ const server = http.createServer(async (req, res) => {
       const body = req.method === 'POST' ? JSON.parse((await readBody(req, 10 * 1024 * 1024)).toString() || '{}') : {};
       return send(res, 200, (await r.fn(body, u.searchParams, m.groups || {})) ?? null);
     }
-    const ic = u.pathname.match(/^\/icons\/([a-z-]+)$/);
+    const ic = u.pathname.match(/^\/icons\/([a-z0-9-]+)$/);
     if (ic) { const f = icons.lookup(ic[1]); if (!f) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': 'max-age=86400' }); return fs.createReadStream(f.file).pipe(res); }
     const file = path.join(PUBLIC, u.pathname === '/' ? 'index.html' : path.normalize(u.pathname));
     if (file.startsWith(PUBLIC) && fs.existsSync(file) && fs.statSync(file).isFile()) {
