@@ -141,6 +141,7 @@ Optional keys: `letter`, `color`, `steamIcon`; `portSpan` (how many ports in a r
 - Console: stdin (`playing`, `say`, `kick`, `ban`, `save`, `exit`; TShock uses `off` to stop).
 
 ### Counter-Strike 2, Garry's Mod, Team Fortress 2 (`lib/source.js` + `games/{cs2,gmod,tf2}.js`)
+- **"Use my Counter-Strike 2" (flavor `steam`):** `lib/steamlib.js` finds the user's Steam copy (registry + libraryfolders.vdf). `D.root` points the game folder there and `borrowed()` turns on the safe path: no SteamCMD, no plugins or files added, settings go to `cfg/bssu_<id>.cfg` (named with +servercfgfile and run again after start and each map change, because Valve's mode configs run after it), the game files the server writes (boot.vcfg, console.log, steam_appid.txt) are saved before start and put back after exit, and deleting removes only that cfg.
 - Installed with SteamCMD (apps 730, 4020, 232250). Servers run hidden with `< CON` (they need a console for input) and `-condebug`; BSSU reads `console.log` and sends commands by RCON, which listens on this PC only unless the server does. CS2 gives empty RCON answers, so its answers are read from the log (`viaLog`). With Metamod loaded, CS2 writes that log to `csgo/addons/metamod/console.log`.
 - `modes` lists every game mode with its map, plugins or Workshop items, slots and cvars. `applyMode` runs on each start: it installs what's missing and turns the other modes' plugins off. Items it added are marked `byMode`.
 - `server.cfg`: BSSU writes between its own marker lines and leaves the rest alone.

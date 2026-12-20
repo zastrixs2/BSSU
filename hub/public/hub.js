@@ -538,12 +538,12 @@ async function openPackDialog(gid, target) {
 async function openWizard(gid) {
   const g = S.games.find((x) => x.id === gid);
   const W = { flavor: g.flavors[0].id, versions: [], version: null, pack: null, packSrc: 'modrinth', keep: {}, sources: null };
-  const canPack = gid === 'minecraft'; const isPack = () => W.flavor === 'modpack';
+  const canPack = gid === 'minecraft'; const isPack = () => W.flavor === 'modpack'; const flav = () => g.flavors.find((f) => f.id === W.flavor) || {};
   const dlg = $('#dlg');
   const body = () => `
     <div class="dlghead"><div class="row">${gicon(gid)}<h2 style="margin:0">New ${esc(g.name)} server</h2></div><button class="btn sm" id="wClose">✕</button></div>
     <div class="dlgbody">
-      ${g.flavors.length > 1 ? `<h3>1. Server type</h3><div class="choice">${g.flavors.map((f) => `<div class="opt ${f.id === W.flavor ? 'sel' : ''}" data-flavor="${f.id}"><b>${esc(f.name)}</b><span>${esc(f.description)}</span></div>`).join('')}${canPack ? `<div class="opt ${isPack() ? 'sel' : ''}" data-flavor="modpack"><b>Modpack</b><span>Pick a pack from Modrinth or CurseForge. Sets up the right loader, version and mods.</span></div>` : ''}</div>` : ''}
+      ${g.flavors.length > 1 ? `<h3>1. Server type</h3><div class="choice">${g.flavors.map((f) => `<div class="opt ${f.id === W.flavor ? 'sel' : ''}${f.missing ? ' off' : ''}" ${f.missing ? `title="${esc(f.missing)}"` : `data-flavor="${f.id}"`}><b>${esc(f.name)}</b><span>${esc(f.missing || f.description)}</span></div>`).join('')}${canPack ? `<div class="opt ${isPack() ? 'sel' : ''}" data-flavor="modpack"><b>Modpack</b><span>Pick a pack from Modrinth or CurseForge. Sets up the right loader, version and mods.</span></div>` : ''}</div>` : ''}
       ${isPack() ? '<div id="wPack" style="margin-top:18px"></div>' : ''}
       <h3 style="margin-top:18px">${g.flavors.length > 1 ? '2. ' : ''}Details</h3>
       <div class="form">
@@ -561,7 +561,7 @@ async function openWizard(gid) {
       <div class="small muted" id="wVerNote" style="margin-top:10px"></div>
       ${gid === 'minecraft' ? `<label class="row" style="margin-top:14px;gap:8px"><input type="checkbox" id="wEula"> <span>I agree to the <a href="https://aka.ms/MinecraftEULA" target="_blank">Minecraft EULA</a> (required to run a Minecraft server)</span></label>` : ''}
       ${g.signIn ? `<div class="banner info" style="margin:14px 0 0">${esc(g.signIn)}</div>` : ''}
-      <p class="muted small" style="margin-top:14px">BSSU downloads the server${g.sizeNote ? ` (${esc(g.sizeNote)})` : ''}${gid === 'minecraft' ? ', the right Java version' : ''} and sets it up in <code>${esc(S.hub.root || "")}\\servers</code>. You can watch progress in the server's Console.</p>
+      ${flav().noDownload ? `<p class="muted small" style="margin-top:14px">Nothing to download. BSSU runs the server from <code>${esc(flav().folder)}</code> and only adds its own settings file there. Deleting this server never touches your game.</p>` : ''}<p class="muted small" style="margin-top:14px"${flav().noDownload ? ' hidden' : ''}>BSSU downloads the server${g.sizeNote ? ` (${esc(g.sizeNote)})` : ''}${gid === 'minecraft' ? ', the right Java version' : ''} and sets it up in <code>${esc(S.hub.root || "")}\\servers</code>. You can watch progress in the server's Console.</p>
     </div>
     <div class="dlgfoot"><button class="btn" id="wCancel">Cancel</button><button class="btn primary" id="wCreate">Create server</button></div>`;
   const loadVersions = async () => {

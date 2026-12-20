@@ -5,6 +5,11 @@ const fs = require('fs');
 const path = require('path');
 const U = require('../lib/util');
 const sourceGame = require('../lib/source');
+const steam = require('../lib/steamlib');
+
+// The copy of Counter-Strike 2 that Steam installed on this PC, if any.
+const mine = () => steam.find(730, (r) => fs.existsSync(path.join(r, 'game', 'bin', 'win64', 'cs2.exe')));
+const STEAM = { id: 'steam', name: 'Use my Counter-Strike 2', description: "No download: runs from the Counter-Strike 2 you play with. Valve's modes and Workshop maps only. Plugins would change your game, so they're off.", content: 'maps' };
 
 const MM = 'https://mms.alliedmods.net/mmsdrop/2.0/';
 const MOVE = { sv_cheats: '0', sv_enablebunnyhopping: '1', sv_autobunnyhopping: '1', sv_airaccelerate: '1000', sv_accelerate: '10', sv_staminajumpcost: '0', sv_staminalandcost: '0', sv_staminamax: '0', sv_falldamage_scale: '0', sv_maxvelocity: '4000',
@@ -36,16 +41,25 @@ async function framework(inst, ctx, api, atStart) {
   if (!fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'vcruntime140_1.dll'))) ctx.log("Plugins need Microsoft's Visual C++ Redistributable, which this PC doesn't have. Install it once from https://aka.ms/vs/17/release/vc_redist.x64.exe", 'err');
 }
 
+const D_FLAVORS = [
+  { id: 'vanilla', name: 'Standard', description: "Valve's own modes: Competitive, Casual, Wingman, Deathmatch, Arms Race. Workshop maps work too.", content: 'maps' },
+  { id: 'modded', name: 'Modded', description: 'Adds plugins and community modes: Retakes, 1v1 Arenas, GunGame, Practice, Surf, Bunnyhop.', content: 'plugins' },
+];
+
 module.exports = sourceGame({
   id: 'cs2', name: 'Counter-Strike 2', letter: 'CS', color: '#e8a33d', steamIcon: 730, app: 730, tokenApp: 730, tokenNeeded: true, workshopApp: 730, workshopTags: ['Cs2', 'Map'],
   description: "Counter-Strike 2 dedicated server: Valve's own modes, or community modes like Retakes, 1v1 Arenas and Surf.",
   howto: 'In Counter-Strike 2: turn on the developer console in Settings → Game, press ~, type connect and the address, then Enter.',
   connect: true,
   dir: 'game/csgo', cwd: 'game/bin/win64', exe: () => 'game/bin/win64/cs2.exe', maxArg: '-maxplayers', maxPlayersLimit: 64, defaultPlayers: 10, defaultMap: 'de_dust2', runBudgetGB: 6, updateOnStart: true, viaLog: true, logFile: (inst) => (inst.flavor === 'modded' ? 'addons/metamod/console.log' : 'console.log'), sizeNote: 'about 70 GB',
-  flavors: [
-    { id: 'vanilla', name: 'Standard', description: "Valve's own modes: Competitive, Casual, Wingman, Deathmatch, Arms Race. Workshop maps work too.", content: 'maps' },
-    { id: 'modded', name: 'Modded', description: 'Adds plugins and community modes: Retakes, 1v1 Arenas, GunGame, Practice, Surf, Bunnyhop.', content: 'plugins' },
-  ],
+  flavors: () => { const m = mine(); return [...D_FLAVORS, { ...STEAM, ...(m ? { noDownload: true, folder: m.root } : { missing: 'Counter-Strike 2 isn\'t installed in Steam on this PC.' }) }]; },
+  borrows: (inst) => inst.flavor === 'steam',
+  touches: () => ['game/bin/win64/steam_appid.txt'],
+  root: (inst) => (inst.flavor === 'steam' ? (mine() || {}).root || null : null),
+  checkCopy() {
+    const m = mine(); if (!m) throw new Error("Can't find Counter-Strike 2 on this PC. Install it in Steam, or make a server that downloads its own copy.");
+    if (!m.ready) throw new Error('Steam is still downloading or updating Counter-Strike 2. Let it finish, then try again.');
+  },
   modFlavor: 'modded', framework,
   modes: [
     { id: 'competitive', name: 'Competitive', description: '5v5 bomb and hostage maps with full matches.', type: [0, 1], map: 'de_dust2', players: 10 },
@@ -104,6 +118,7 @@ module.exports = sourceGame({
   // CounterStrikeSharp only writes plugin problems to its own log file, so pass them on to the console for the first minute.
   beforeLaunch(inst, ctx, api) {
     // With plugins, CS2 trips over itself after it has already shut down, and leaves a crash file every time.
+    if (inst.flavor === 'steam') return;
     const bin = path.join(inst.dir, 'game', 'bin', 'win64'); for (const f of fs.readdirSync(bin)) if (/\.mdmp$/i.test(f)) fs.rmSync(path.join(bin, f), { force: true });
     if (inst.flavor !== 'modded') return; const dir = api.game(inst, 'addons', 'counterstrikesharp', 'logs');
     const names = () => { try { return fs.readdirSync(dir).filter((f) => /^log-all\d+\.txt$/.test(f)); } catch { return []; } };

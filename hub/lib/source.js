@@ -19,7 +19,11 @@ const bindIp = () => process.env.BSSU_BIND || '0.0.0.0';
 const maskToken = (t) => (t ? '••••' + t.slice(-4) : '');
 
 module.exports = function sourceGame(D) {
-  const game = (inst, ...p) => path.join(inst.dir, ...D.dir.split('/'), ...p);
+  // The game files are in the server's own folder, or (D.root) in a copy the user installed with Steam. That copy is never changed
+  // beyond one settings file, and deleting the server never touches it.
+  const root = (inst) => (D.root && D.root(inst)) || inst.dir;
+  const borrowed = (inst) => !!(D.root && D.root(inst) !== undefined && D.borrows && D.borrows(inst));
+  const game = (inst, ...p) => path.join(root(inst), ...D.dir.split('/'), ...p);
   const rel = (inst, p) => path.relative(inst.dir, p);
   const modded = (inst) => !D.modFlavor || inst.flavor === D.modFlavor;
   const secrets = (inst) => { inst.secret = inst.secret || {}; if (!inst.secret.rcon) inst.secret.rcon = R.makePassword(); return inst.secret; };
@@ -67,11 +71,25 @@ module.exports = function sourceGame(D) {
   // ---- settings kept by BSSU, written to cfg/bssu.cfg on every start
   const value = (inst, f) => { const own = (inst.cvars || {})[f.key]; if (own !== undefined) return own; const m = (modeOf(inst).cvars || {})[f.key]; return m !== undefined ? m : typeof f.def === 'function' ? f.def(inst) : f.def; };
   const asText = (f, v) => (f.type === 'bool' ? (v === true || v === '1' || v === 1 ? '1' : '0') : clean(v));
+  const ownCfg = (inst) => `bssu_${inst.id}.cfg`;
+  // Files the server itself writes into the game. In a borrowed copy they are saved before the start and put back after it stops.
+  const kept = new Map(); // server id -> [{ file, data or null }]
+  // Valve's mode settings run after BSSU's file and would undo bots, friendly fire and so on. The game's own per-mode files can't be used
+  // (they'd change the user's offline games too), so a borrowed copy gets BSSU's file again once it's up and after every map change.
+  const applied = new Map(); // server id -> map the settings were last applied on
+  async function reapply(inst, map) { if (!borrowed(inst) || !map || applied.get(inst.id) === map) return; applied.set(inst.id, map); await rcon(inst, `exec ${ownCfg(inst)}`).catch(() => applied.delete(inst.id)); }
+  const touched = (inst) => [game(inst, 'cfg', 'boot.vcfg'), logFile(inst), ...(D.touches ? D.touches(inst).map((p) => path.join(root(inst), p)) : [])];
+  function keep(inst) { if (kept.has(inst.id)) return; kept.set(inst.id, touched(inst).map((file) => ({ file, data: fs.existsSync(file) ? fs.readFileSync(file) : null }))); }
+  function putBack(inst) {
+    const list = kept.get(inst.id); if (!list) return; kept.delete(inst.id);
+    for (const { file, data } of list) { try { if (data) fs.writeFileSync(file, data); else fs.rmSync(file, { force: true }); } catch {} }
+  }
   function writeCfg(inst) {
     const L = ['// Written by BSSU every time the server starts. Change these in BSSU, or put your own lines in server.cfg.'];
     const known = new Set(D.settings.map((f) => f.key));
     for (const [k, v] of Object.entries(modeOf(inst).cvars || {})) if (!known.has(k)) L.push(`${k} "${clean(v)}"`);
     for (const f of D.settings) { const v = value(inst, f); if ((v === '' && f.skipBlank) || (f.onlyIn && modeOf(inst).gm !== f.onlyIn)) continue; L.push(`${f.key} "${asText(f, v)}"`); }
+    if (borrowed(inst)) { fs.writeFileSync(game(inst, 'cfg', ownCfg(inst)), L.join('\r\n') + '\r\n'); return; }
     fs.mkdirSync(game(inst, 'cfg'), { recursive: true });
     fs.writeFileSync(game(inst, 'cfg', 'bssu.cfg'), L.join('\r\n') + '\r\n');
     for (const n of D.cfgFiles(inst)) {
@@ -148,7 +166,7 @@ module.exports = function sourceGame(D) {
   // ---- plugins from GitHub (the ones game modes need, and the Browse list)
   const pick = (assets, re) => assets.find((a) => (re ? re.test(a.name) : /\.zip$/i.test(a.name) && !/linux|no-map|source|steamrt|website/i.test(a.name))) || null;
   async function installPlugin(inst, p, ctx, extra = {}) {
-    if (!modded(inst)) throw new Error(`Plugins need a "${D.flavors.find((f) => f.id === D.modFlavor).name}" server.`);
+    if (!modded(inst)) throw new Error(borrowed(inst) ? `This server runs from your own ${D.name}, so it can't have plugins: they would change your game. Make a Modded server for plugins.` : `Plugins need a "${mod.flavors.find((f) => f.id === D.modFlavor).name}" server.`);
     for (const d of p.needs || []) if (!C.find(inst, `gh-${d}`)) await installPlugin(inst, { key: d, ...D.plugins[d] }, ctx, { ...extra, library: true });
     let files = [], version = '';
     if (p.url) { const u = typeof p.url === 'function' ? await p.url() : p.url; version = u.version; files = await fetchInto(inst, u.url, u.name, p, ctx); } else {
@@ -169,7 +187,7 @@ module.exports = function sourceGame(D) {
     } finally { fs.rmSync(tmp, { force: true }); }
   }
   // Plugins hook into the game's own code, so a game update often needs newer ones: get them again when Steam's build number changed.
-  const buildId = (inst) => { try { return (fs.readFileSync(path.join(inst.dir, 'steamapps', `appmanifest_${D.app}.acf`), 'utf8').match(/"buildid"\s+"(\d+)"/) || [])[1] || ''; } catch { return ''; } };
+  const buildId = (inst) => { try { return (fs.readFileSync(path.join(root(inst), 'steamapps', `appmanifest_${D.app}.acf`), 'utf8').match(/"buildid"\s+"(\d+)"/) || [])[1] || ''; } catch { return ''; } };
   async function refreshPlugins(inst, ctx) {
     const b = buildId(inst); if (!inst.pluginBuild || !b) inst.pluginBuild = b; if (inst.pluginBuild === b) return;
     ctx.log(`${D.name} was updated, so its plugins are updated too.`); let ok = true;
@@ -199,14 +217,14 @@ module.exports = function sourceGame(D) {
     return C.add(inst, { id: `workshop-${c.id}`, name: c.name, description: c.description, icon: c.icon, url: c.url, source: 'workshop', kind: 'map', files: [], tags: ['map'], mapId: c.id });
   }
 
-  const api = { game, rel, rcon, modeOf, installPlugin, unpackInto, place, modded, currentMap, allMaps };
+  const api = { root, borrowed, game, rel, rcon, modeOf, installPlugin, unpackInto, place, modded, currentMap, allMaps };
 
   const mod = {
     id: D.id, name: D.name, description: D.description, letter: D.letter, color: D.color, steamIcon: D.steamIcon, howto: D.howto,
-    defaultPort: D.defaultPort || 27015, protocol: 'UDP', maxPlayersLimit: D.maxPlayersLimit, flavors: D.flavors, ownsExe: true, connect: D.connect, sizeNote: D.sizeNote,
+    defaultPort: D.defaultPort || 27015, protocol: 'UDP', maxPlayersLimit: D.maxPlayersLimit, get flavors() { return typeof D.flavors === 'function' ? D.flavors() : D.flavors; }, ownsExe: true, connect: D.connect, sizeNote: D.sizeNote,
     memBudget: () => D.runBudgetGB * 1024 ** 3,
     versions: async () => [{ id: 'latest', label: 'Newest from Steam' }],
-    defaults: () => ({ maxPlayers: D.defaultPlayers, mode: D.modes[0].id, updateOnStart: !!D.updateOnStart }),
+    defaults: (flavor) => ({ maxPlayers: D.defaultPlayers, mode: D.modes[0].id, updateOnStart: !!D.updateOnStart && !(D.borrows && D.borrows({ flavor })) }),
     // Asked in the New server window.
     createFields: [
       { key: 'mode', label: 'Game mode', type: 'select', options: D.modes.map((m) => m.id), optionLabels: D.modes.map((m) => m.name), optionHelp: D.modes.map((m) => m.description), optionFlavor: D.modes.map((m) => (m.modded ? D.modFlavor : null)), optionPlayers: D.modes.map((m) => m.players || null) },
@@ -216,32 +234,37 @@ module.exports = function sourceGame(D) {
     notice: (inst) => (D.tokenNeeded && !(inst.secret || {}).token ? `Friends outside your home can't join until you add a free Steam server token. Make one for game ID ${D.tokenApp} at steamcommunity.com/dev/managegameservers, then paste it in Settings.` : null),
 
     async install(inst, ctx) {
+      if (D.borrows && D.borrows(inst)) { D.checkCopy(inst); ctx.log(`Nothing to download: this server uses your ${D.name} in ${root(inst)}.`); await applyMode(inst, ctx); writeCfg(inst); return ctx.log('Ready.'); }
       await U.steamApp(D.app, inst.dir, ctx.log, { branch: D.branch });
       if (D.modFlavor && modded(inst)) { await D.framework(inst, ctx, api); if (inst.pluginBuild) inst.pluginBuild = 'again'; await refreshPlugins(inst, { ...ctx, log: (l, k) => k && ctx.log(l, k) }); }
       await applyMode(inst, ctx); writeCfg(inst);
       ctx.log(`Installed ${D.name}.`);
     },
-    update: (inst, ctx) => U.steamApp(D.app, inst.dir, ctx.log, { branch: D.branch, validate: false }),
-    installed: (inst) => fs.existsSync(path.join(inst.dir, D.exe(inst))) && fs.existsSync(game(inst, 'cfg')),
+    update: async (inst, ctx) => { if (D.borrows && D.borrows(inst)) return ctx.log(`Steam keeps your ${D.name} up to date. Open Steam to update it.`); return U.steamApp(D.app, inst.dir, ctx.log, { branch: D.branch, validate: false }); },
+    installed: (inst) => fs.existsSync(path.join(root(inst), D.exe(inst))) && fs.existsSync(game(inst, 'cfg')),
     async launch(inst, ctx) {
+      if (D.borrows && D.borrows(inst)) D.checkCopy(inst);
       if (D.modFlavor && modded(inst)) { await D.framework(inst, ctx, api, true); await refreshPlugins(inst, ctx); }
       await applyMode(inst, ctx); writeCfg(inst);
       // A map that was removed (or never arrived) would leave the server running with no map at all.
       const want = currentMap(inst); if (!want.startsWith('ws:') && !allMaps(inst).some((x) => x.id === want)) { const other = (addonMaps(inst)[0] || {}).id || D.defaultMap; ctx.log(`The map "${want}" isn't on this server, so it starts on "${other}".`, 'err'); inst.map = other; }
       if (D.beforeLaunch) await D.beforeLaunch(inst, ctx, api);
       const s = secrets(inst); const m = modeOf(inst); const map = currentMap(inst);
+      if (borrowed(inst)) keep(inst);
       const log = logFile(inst); fs.rmSync(log, { force: true });
       if (m.slots && inst.maxPlayers < m.slots) { ctx.log(`${m.name} only runs with ${m.slots} player slots, so max players is now ${m.slots}.`); inst.maxPlayers = m.slots; }
-      const args = [...D.args(inst, m), '-condebug', '-ip', bindIp(), '-port', String(inst.port), `${D.maxArg || '+maxplayers'}`, String(inst.maxPlayers), '+rcon_password', s.rcon, ...(s.token ? ['+sv_setsteamaccount', s.token] : []),
+      const args = [...D.args(inst, m), '-condebug', '-ip', bindIp(), '-port', String(inst.port), `${D.maxArg || '+maxplayers'}`, String(inst.maxPlayers), '+rcon_password', s.rcon, ...(s.token ? ['+sv_setsteamaccount', s.token] : []), ...(borrowed(inst) ? ['+servercfgfile', ownCfg(inst)] : []),
         ...(D.bootMap ? D.bootMap(map) : ['+' + mapCommand(inst, map)[0], mapCommand(inst, map)[1]]), ...String(inst.launchArgs || '').split(/\s+/).filter(Boolean)];
-      return { cmd: path.join(inst.dir, D.exe(inst)), args, cwd: path.join(inst.dir, D.cwd || '.'), console: true, tail: log, skip: (l) => NOISE.test(l) || !!(D.skipLine && D.skipLine(l)), hide: [s.rcon, s.token].filter(Boolean) };
+      return { cmd: path.join(root(inst), D.exe(inst)), args, cwd: path.join(root(inst), D.cwd || '.'), console: true, tail: log, skip: (l) => NOISE.test(l) || !!(D.skipLine && D.skipLine(l)), hide: [s.rcon, s.token].filter(Boolean) };
     },
-    probeReady: (inst) => status(inst),
+    async probeReady(inst) { const t = await status(inst); applied.delete(inst.id); await reapply(inst, parseStatus(t).map || '?'); return t; },
+    afterExit: (inst) => putBack(inst),
+    onDelete(inst) { if (borrowed(inst)) { putBack(inst); fs.rmSync(game(inst, 'cfg', ownCfg(inst)), { force: true }); } },
     async stop(inst) { await rcon(inst, 'quit', 4000).catch((e) => { if (!/closed|ECONNRESET/i.test(e.message)) throw e; }); },
     async command(inst, cmd, ctx) { if (/^status\b/i.test(cmd)) return ctx.log(await status(inst), 'resp'); const out = await rcon(inst, cmd); if (out) ctx.log(out, 'resp'); },
     quickCommands: D.quickCommands, broadcast: (msg) => `say ${clean(msg)}`, help: D.help,
     async stats(inst, ctx) {
-      const c = ctx.cache; if (!c.status || Date.now() - c.statusAt > 14000) { c.statusAt = Date.now(); c.status = parseStatus(await status(inst)); }
+      const c = ctx.cache; if (!c.status || Date.now() - c.statusAt > 14000) { c.statusAt = Date.now(); c.status = parseStatus(await status(inst)); await reapply(inst, c.status.map); }
       return { players: c.status.players.length, maxPlayers: inst.maxPlayers, version: c.status.version, map: c.status.map };
     },
     async players(inst, ctx) { const st = parseStatus(await status(inst)); ctx.cache.status = st; ctx.cache.statusAt = Date.now(); return st.players.map((p) => ({ id: p.id, name: p.name, ping: p.ping, steamId: p.steam })); },
@@ -293,7 +316,7 @@ module.exports = function sourceGame(D) {
       remove(inst, id) { const it = C.list(inst).find((x) => `ws:${x.mapId}` === id); if (it) C.remove(inst, it.id); },
       dir: (inst, id) => (id.startsWith('ws:') ? path.join(inst.dir, '__workshop__') : game(inst, 'maps', id)),
     },
-    backupDir: (inst) => game(inst, D.backup || 'cfg'),
+    backupDir: (inst) => (borrowed(inst) ? inst.dir : game(inst, D.backup || 'cfg')),
 
     content: {
       label: D.contentLabel,
@@ -320,6 +343,7 @@ module.exports = function sourceGame(D) {
         throw new Error('Unknown source');
       },
       async installFile(inst, file, filename, meta, ctx) {
+        if (borrowed(inst)) throw new Error(`This server runs from your own ${D.name}, so BSSU doesn't add files to it. Add Workshop maps instead.`);
         if (D.modFlavor && !modded(inst) && !/\.(bsp|vpk)$/i.test(filename)) throw new Error(D.vanillaBanner);
         const name = filename.replace(/\.\w+$/, ''); const id = 'file-' + U.safeName(name).toLowerCase(); if (C.find(inst, id)) C.remove(inst, id);
         const extra = D.describeFile ? await D.describeFile(inst, file, filename) : {};

@@ -167,6 +167,7 @@ async function startInst(inst) {
   }, 3000);
   proc.on('exit', (code) => {
     if (probe) clearInterval(probe);
+    if (g.afterExit) try { g.afterExit(inst); } catch (e) { log(inst.id, e.message, 'err'); }
     if (follow) follow();
     if (r.proc === proc) { r.proc = null; r.pid = null; }
     log(inst.id, `Server exited (code ${code}).`, 'panel');
@@ -543,6 +544,7 @@ route('POST', '/api/i/:id/delete', async (b, q, m) => {
   const i = getInst(m.id); const r = rt(i.id); await stopInst(i);
   instances = instances.filter((x) => x.id !== i.id); saveInstances();
   if (r.state === 'installing') { const done = U.cancelRuns(i.dir); await Promise.race([r.job, U.sleep(30000)]); done(); }
+  if (gameOf(i).onDelete) try { gameOf(i).onDelete(i); } catch (e) { hubLog(`Error: ${e.message}`); }
   if (b.deleteFiles) { fs.rmSync(i.dir, { recursive: true, force: true }); fs.rmSync(path.join(U.DATA, 'instances', i.id), { recursive: true, force: true }); fs.rmSync(path.join(U.DATA, 'disabled', i.id), { recursive: true, force: true }); }
   runtime.delete(i.id); hubLog(`Removed server "${i.name}"${b.deleteFiles ? ' and deleted its files' : ''}.`);
   return { ok: true };
