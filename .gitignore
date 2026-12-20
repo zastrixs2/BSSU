@@ -1,0 +1,19 @@
+# Only BSSU's own code goes to GitHub. Everything else here (servers, worlds, backups, settings, keys, tools) stays on this PC.
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/HANDOFF.md
+!/hub/
+/hub/*
+!/hub/server.js
+!/hub/start-hub.vbs
+!/hub/update.json
+!/hub/lib/
+!/hub/games/
+!/hub/public/
+!/hub/launcher/
+!/hub/installer/
+payload.zip
+*.pem
+*.log
