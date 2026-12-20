@@ -83,6 +83,7 @@ Already have a copy from before updates were built in? Run the installer above o
 - **Counter-Strike 2** needs a free Steam server token before friends can join over the internet. Make one at [steamcommunity.com/dev/managegameservers](https://steamcommunity.com/dev/managegameservers) and paste it in the server's settings.
 - **Counter-Strike 2 without the 70 GB download:** if you already have CS2 in Steam, pick **Use my Counter-Strike 2** and BSSU runs the server from that copy. Valve's modes and Workshop maps only: plugins would change the game you play, so they are off.
 - **Hytale** needs your own Hytale account. BSSU shows the official sign-in link when you make a server. This part is new and hasn't been tested with a real account yet.
+- **Whitelist and bans:** each server's **Players** tab has a ban list, and a whitelist for games that have one (Minecraft, Terraria with TShock, Rust with plugins, Project Zomboid and Hytale). The whitelist stays off until you turn it on. Palworld, Counter-Strike 2, Garry's Mod and Team Fortress 2 have no whitelist: use a join password there.
 - **RAM:** Palworld servers do best with 16 GB, Rust with 8 to 12 GB, and Minecraft and Project Zomboid usually need 4 to 8 GB.
 - **Privacy:** the control panel only opens on your own PC. BSSU has no account. It goes online to download games and mods, look up your public IP and check for updates.
 

@@ -60,6 +60,32 @@ function place(inst, file, filename, meta) {
   const rel = path.join('Server', 'mods', path.basename(filename)); fs.mkdirSync(srv(inst, 'mods'), { recursive: true }); fs.copyFileSync(file, path.join(inst.dir, rel)); return C.add(inst, { kind: 'mod', tags: ['mod'], ...meta, files: [rel] });
 }
 
+// ---- whitelist and bans: Hytale's file formats are still changing, so BSSU uses its own commands (/whitelist, /ban, /unban) and remembers
+// what was sent (inst.hyAccess). Changes made while the server is off are sent the next time it starts.
+const A = require('../lib/access');
+const hyName = (n) => { const t = clean(n).trim(); if (!/^[A-Za-z0-9_]{2,32}$/.test(t)) throw new Error('Type a Hytale player name.'); return t; };
+const hyList = (inst, k) => (inst.hyAccess || {})[k] || [];
+const hySet = (inst, k, l) => { inst.hyAccess = { ...(inst.hyAccess || {}), [k]: l }; };
+const hySend = (inst, ctx, list, key, cmd) => { if (ctx.running) ctx.send(cmd); else A.queue(inst, { list, key, cmd }); };
+const hyAccess = {
+  whitelist: {
+    hint: 'Hytale player name',
+    note: "BSSU uses Hytale's /whitelist commands. This list shows players added through BSSU.",
+    on: (inst) => !!(inst.hyAccess || {}).wlOn,
+    async setOn(inst, on, ctx) { hySend(inst, ctx, 'wl', 'onoff', on ? '/whitelist enable' : '/whitelist disable'); inst.hyAccess = { ...(inst.hyAccess || {}), wlOn: on }; },
+    list: (inst) => hyList(inst, 'wl').map((n) => ({ id: n, name: n })),
+    async add(inst, who, ctx) { const n = hyName(who); hySend(inst, ctx, 'wl', '+' + n, `/whitelist add ${n}`); if (!hyList(inst, 'wl').includes(n)) hySet(inst, 'wl', [...hyList(inst, 'wl'), n]); return { name: n }; },
+    async remove(inst, id, ctx) { const n = hyName(id); hySend(inst, ctx, 'wl', '+' + n, `/whitelist remove ${n}`); hySet(inst, 'wl', hyList(inst, 'wl').filter((x) => x !== n)); },
+  },
+  bans: {
+    hint: 'Hytale player name',
+    note: "BSSU uses Hytale's /ban and /unban commands. This list shows players banned through BSSU.",
+    list: (inst) => hyList(inst, 'bans').map((n) => ({ id: n, name: n })),
+    async add(inst, who, ctx) { const n = hyName(who); hySend(inst, ctx, 'bans', '+' + n, `/ban ${n}`); if (!hyList(inst, 'bans').includes(n)) hySet(inst, 'bans', [...hyList(inst, 'bans'), n]); return { name: n }; },
+    async remove(inst, id, ctx) { const n = hyName(id); hySend(inst, ctx, 'bans', '+' + n, `/unban ${n}`); hySet(inst, 'bans', hyList(inst, 'bans').filter((x) => x !== n)); },
+  },
+};
+
 const mod = {
   id: 'hytale', name: 'Hytale', letter: 'H', color: '#3c8fd6',
   description: 'Hytale dedicated server (early access). Needs your own Hytale account to download and sign in the server.',
@@ -87,7 +113,9 @@ const mod = {
   help: ['/auth login device (sign in the server)', '/auth persistence Encrypted (stay signed in)', '/who', '/say <message>', '/op add <player>', '/kick <player>', '/ban <player>', '/help', 'stop'],
   async stats(inst) { return { maxPlayers: inst.maxPlayers, version: inst.version === 'pre-release' ? 'Pre-release' : 'Release' }; },
   async players() { throw new Error("BSSU can't read Hytale's player list yet. Type /who in the Console to see who's on."); },
-  async kick(inst, id, ctx) { ctx.send(`/kick ${clean(id)}`); }, async ban(inst, id, ctx) { ctx.send(`/ban ${clean(id)}`); },
+  async kick(inst, id, ctx) { ctx.send(`/kick ${clean(id)}`); }, async ban(inst, id, ctx) { await hyAccess.bans.add(inst, id, ctx); },
+  access: hyAccess,
+  onReady: (inst, ctx) => A.flush(inst, async (q) => { ctx.send(q.cmd); await U.sleep(300); }),
   onOptionsChanged(inst) { const c = cfg(inst); if (c && c.MaxPlayers !== inst.maxPlayers) { c.MaxPlayers = inst.maxPlayers; U.writeJSON(cfgFile(inst), c); } },
   settings: {
     get(inst) { const c = cfg(inst); if (!c) return null; return flat(c).map(([k, v]) => ({ key: k, label: NAMES[k] || k.replace(/\./g, ': ').replace(/([a-z])([A-Z])/g, '$1 $2'), ...(k === 'Defaults.GameMode' ? { type: 'select', options: ['Adventure', 'Creative'] } : { type: typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'num' : 'text' }), value: v ?? '', quick: QUICK.includes(k), order: QUICK.includes(k) ? QUICK.indexOf(k) : 50 })); },

@@ -111,6 +111,64 @@ async function addCs(inst, file, ctx, meta, seen = new Set()) {
   ctx.log(`Installed ${it.name}. ${ctx.running ? 'The server loads it by itself.' : 'Start the server once and its settings appear under Configure.'}`); return it;
 }
 
+// ---- ban list: server/<identity>/cfg/bans.cfg ("banid <id> "name" "reason" -1" per line). While the server runs, its own commands change it.
+const A = require('../lib/access');
+const banFile = (inst) => data(inst, 'cfg', 'bans.cfg');
+const fileBans = (inst) => { try { return [...fs.readFileSync(banFile(inst), 'utf8').matchAll(/^banid\s+(\d{17})\s*(?:"([^"]*)")?\s*(?:"([^"]*)")?/gm)].map((m) => ({ id: m[1], name: m[2] || '', reason: m[3] || '' })); } catch { return []; } };
+async function waitFile(inst, test) { for (let i = 0; i < 20; i++) { if (test(fileBans(inst))) return; await U.sleep(200); } }
+// ---- whitelist: Rust has none, so with Oxide or Carbon BSSU adds the Whitelist plugin from uMod. Players on the list get its permission;
+// permissions can only be given while the server runs, so BSSU gives them (and takes back removed ones) every time it starts.
+const WL = 'Whitelist', WL_PERM = 'whitelist.allow';
+const wlItem = (inst) => C.list(inst).find((c) => c.plugin === WL);
+const grant = (inst, yes, id) => `${inst.flavor === 'carbon' ? 'c' : 'oxide'}.${yes ? 'grant' : 'revoke'} user ${id} ${WL_PERM}`;
+// A plugin added a moment ago is still compiling for a few seconds: until it's loaded, its permission 'doesn't exist'. Try again until it does.
+async function grantNow(inst, yes, id) { for (let n = 0; n < 40; n++) { const r = await rcon(inst, grant(inst, yes, id)).catch(() => ''); if (!/doesn't exist/i.test(r || '')) return true; await U.sleep(1000); } return false; }
+async function syncWhitelist(inst, ctx) {
+  if (!wlItem(inst) || !wlItem(inst).enabled) return;
+  for (const id of inst.wlRevoke || []) await grantNow(inst, false, id);
+  for (const id of Object.keys(inst.whitelist || {})) if (!await grantNow(inst, true, id)) return ctx.log("The Whitelist plugin didn't load, so BSSU couldn't hand it the list. Check the Console for errors.", 'err');
+  inst.wlRevoke = [];
+}
+const rustAccess = {
+  whitelistWhy: (inst) => (inst.flavor === 'vanilla' ? "Rust has no whitelist of its own. Make a Plugins (Oxide or Carbon) server: BSSU adds the Whitelist plugin for you. Until then, set a join password in Settings." : ''),
+  whitelist: {
+    supported: (inst) => inst.flavor !== 'vanilla',
+    hint: 'Steam ID or steamcommunity.com/profiles/ link',
+    note: 'Turning this on adds the Whitelist plugin from uMod. Only players on the list can join. Admins can always join.',
+    on: (inst) => !!(wlItem(inst) && wlItem(inst).enabled),
+    async setOn(inst, on, ctx) {
+      const it = wlItem(inst);
+      if (on && !it) await installPlugin(inst, WL, ctx, { name: 'Whitelist' }); else if (it && it.enabled !== on) C.setEnabled(inst, it.id, on);
+      if (on && ctx.running) await syncWhitelist(inst, ctx);
+    },
+    list: (inst) => Object.entries(inst.whitelist || {}).map(([id, v]) => ({ id, name: v.name || id, detail: v.name ? id : '', url: `https://steamcommunity.com/profiles/${id}` })),
+    async add(inst, who, ctx, b = {}) {
+      const id = A.needSteam(who); inst.whitelist = { ...(inst.whitelist || {}), [id]: { name: b.name ? String(b.name).slice(0, 60) : '' } }; inst.wlRevoke = (inst.wlRevoke || []).filter((x) => x !== id);
+      if (ctx.running && rustAccess.whitelist.on(inst)) await grantNow(inst, true, id); return { name: inst.whitelist[id].name || id };
+    },
+    async remove(inst, id, ctx) {
+      if (inst.whitelist) delete inst.whitelist[id];
+      if (ctx.running && rustAccess.whitelist.on(inst)) await grantNow(inst, false, id); else inst.wlRevoke = [...new Set([...(inst.wlRevoke || []), id])];
+    },
+  },
+  bans: {
+    hint: 'Steam ID or steamcommunity.com/profiles/ link',
+    note: 'Ban players from the Players list, or paste their Steam ID here.',
+    list: (inst) => fileBans(inst).map((b) => ({ id: b.id, name: b.name || b.id, detail: [b.name ? b.id : '', b.reason].filter(Boolean).join(' · '), url: `https://steamcommunity.com/profiles/${b.id}` })),
+    async add(inst, who, ctx, b = {}) {
+      const id = A.needSteam(who); const name = clean(b.name || '').replace(/"/g, '');
+      if (ctx.running) { await rcon(inst, `banid ${id} "${name}" "Banned"`); await rcon(inst, `kick ${id} "Banned"`).catch(() => {}); await rcon(inst, 'server.writecfg'); await waitFile(inst, (l) => l.some((x) => x.id === id)); return { name: name || id }; }
+      if (!fileBans(inst).some((x) => x.id === id)) { fs.mkdirSync(data(inst, 'cfg'), { recursive: true }); fs.appendFileSync(banFile(inst), `banid ${id} "${name}" "Banned" -1\r\n`); }
+      return { name: name || id };
+    },
+    async remove(inst, id, ctx) {
+      if (!/^\d{17}$/.test(id)) throw new Error('Unknown player.');
+      if (ctx.running) { await rcon(inst, `unban ${id}`); await rcon(inst, 'server.writecfg'); return waitFile(inst, (l) => !l.some((x) => x.id === id)); }
+      const keep = fs.readFileSync(banFile(inst), 'utf8').split(/\r?\n/).filter((l) => !new RegExp(`^banid\\s+${id}\\b`).test(l)); fs.writeFileSync(banFile(inst), keep.join('\r\n'));
+    },
+  },
+};
+
 const mod = {
   id: 'rust', name: 'Rust', letter: 'R', color: '#cd412b', steamIcon: 252490,
   description: 'Rust dedicated server: Vanilla, or with one-click plugins through Oxide or Carbon.',
@@ -153,7 +211,9 @@ const mod = {
   async stats(inst, ctx) { const c = ctx.cache; if (!c.info || Date.now() - c.at > 10000) { c.at = Date.now(); c.info = JSON.parse(await rcon(inst, 'serverinfo', { need: true })); } return { players: c.info.Players, maxPlayers: inst.maxPlayers, version: c.info.Protocol || c.info.Version, fps: c.info.Framerate }; },
   async players(inst) { const l = JSON.parse(await rcon(inst, 'playerlist', { need: true }) || '[]'); return l.map((p) => ({ id: p.SteamID, name: p.DisplayName, detail: `Ping ${p.Ping}` })); },
   async kick(inst, id, ctx) { if (!/^\d{17}$/.test(id)) throw new Error('Unknown player.'); await mod.command(inst, `kick ${id} "Kicked"`, ctx); },
-  async ban(inst, id, ctx) { if (!/^\d{17}$/.test(id)) throw new Error('Unknown player.'); await mod.command(inst, `banid ${id}`, ctx); await mod.command(inst, `kick ${id} "Banned"`, ctx); await mod.command(inst, 'server.writecfg', ctx); },
+  async ban(inst, id, ctx, name) { if (!/^\d{17}$/.test(id)) throw new Error('Unknown player.'); await rustAccess.bans.add(inst, id, ctx, { name }); },
+  access: rustAccess,
+  onReady: (inst, ctx) => syncWhitelist(inst, ctx),
 
   onOptionsChanged() {},
   settings: {

@@ -98,7 +98,13 @@ async function ensureSteamCmd(log) {
   fs.rmSync(zip, { force: true });
   return STEAMCMD;
 }
-async function steamcmd(args, log) {
+// SteamCMD can't run twice at once from one folder (two at once fail with 'Failed to load steamconsole.dll'), so downloads take turns.
+let steamQueue = Promise.resolve(); let steamBusy = 0;
+function steamcmd(args, log) {
+  if (steamBusy++) log('Waiting for another Steam download to finish first...');
+  const run = steamQueue.then(() => steamcmdNow(args, log)); steamQueue = run.catch(() => {}).finally(() => { steamBusy--; }); return run;
+}
+async function steamcmdNow(args, log) {
   const exe = await ensureSteamCmd(log);
   // Always an anonymous Steam login (no account needed). SteamCMD requires +force_install_dir BEFORE +login.
   const pre = []; const rest = [];

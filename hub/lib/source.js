@@ -12,6 +12,7 @@ const U = require('./util');
 const C = require('./content');
 const W = require('./workshop');
 const R = require('./rcon');
+const A = require('./access');
 
 const GSLT = /^[A-Fa-f0-9]{32}$/;
 const clean = (v) => String(v ?? '').replace(/["\r\n]/g, '').slice(0, 300);
@@ -217,6 +218,34 @@ module.exports = function sourceGame(D) {
     return C.add(inst, { id: `workshop-${c.id}`, name: c.name, description: c.description, icon: c.icon, url: c.url, source: 'workshop', kind: 'map', files: [], tags: ['map'], mapId: c.id });
   }
 
+  // ---- ban list. BSSU keeps it (inst.bans, by 17-digit Steam ID) and gives it to the server every time it starts, so it works the same
+  // for every game and never needs the game's own files. Bans made in the game before (cfg/banned_user.cfg) are listed too.
+  const fmt = (id64) => (D.steamIdForm ? D.steamIdForm(id64) : id64);
+  const fileBans = (inst) => { if (borrowed(inst)) return []; try { return [...fs.readFileSync(game(inst, 'cfg', 'banned_user.cfg'), 'utf8').matchAll(/banid\s+\d+\s+(\S+)/g)].map((m) => A.steam64(m[1])).filter(Boolean); } catch { return []; } };
+  function dropFromFile(inst, id64) {
+    const f = game(inst, 'cfg', 'banned_user.cfg'); if (borrowed(inst) || !fs.existsSync(f)) return;
+    const keep = fs.readFileSync(f, 'utf8').split(/\r?\n/).filter((l) => { const m = l.match(/banid\s+\d+\s+(\S+)/); return !(m && A.steam64(m[1]) === id64); });
+    fs.writeFileSync(f, keep.join('\r\n'));
+  }
+  async function giveBans(inst) { for (const id of Object.keys(inst.bans || {})) await rcon(inst, `banid 0 ${fmt(id)}`).catch(() => {}); }
+  const access = {
+    whitelistWhy: D.whitelistWhy || `${D.name} has no whitelist. To keep strangers out, set a join password in Settings.`,
+    bans: {
+      hint: 'Steam ID or steamcommunity.com/profiles/ link',
+      note: 'Ban players from the Players list, or paste their Steam ID here. BSSU gives the list to the server every time it starts.',
+      list: (inst) => [...new Set([...Object.keys(inst.bans || {}), ...fileBans(inst)])].map((id) => ({ id, name: (inst.bans || {})[id]?.name || id, detail: (inst.bans || {})[id]?.name ? id : '', url: `https://steamcommunity.com/profiles/${id}` })),
+      async add(inst, who, ctx, b = {}) {
+        const id = A.needSteam(who); inst.bans = { ...(inst.bans || {}), [id]: { name: b.name ? String(b.name).slice(0, 60) : '', at: Date.now() } };
+        if (ctx.running) { await rcon(inst, `banid 0 ${fmt(id)}`).catch(() => {}); await rcon(inst, `kickid ${fmt(id)}`).catch(() => {}); }
+        return { name: inst.bans[id].name || id };
+      },
+      async remove(inst, id, ctx) {
+        const id64 = A.steam64(id); if (!id64) throw new Error('Unknown player.'); if (inst.bans) delete inst.bans[id64]; dropFromFile(inst, id64);
+        if (ctx.running) { await rcon(inst, `removeid ${fmt(id64)}`).catch(() => {}); if (!borrowed(inst)) await rcon(inst, 'writeid').catch(() => {}); }
+      },
+    },
+  };
+
   const api = { root, borrowed, game, rel, rcon, modeOf, installPlugin, unpackInto, place, modded, currentMap, allMaps };
 
   const mod = {
@@ -257,7 +286,8 @@ module.exports = function sourceGame(D) {
         ...(D.bootMap ? D.bootMap(map) : ['+' + mapCommand(inst, map)[0], mapCommand(inst, map)[1]]), ...String(inst.launchArgs || '').split(/\s+/).filter(Boolean)];
       return { cmd: path.join(root(inst), D.exe(inst)), args, cwd: path.join(root(inst), D.cwd || '.'), console: true, tail: log, skip: (l) => NOISE.test(l) || !!(D.skipLine && D.skipLine(l)), hide: [s.rcon, s.token].filter(Boolean) };
     },
-    async probeReady(inst) { const t = await status(inst); applied.delete(inst.id); await reapply(inst, parseStatus(t).map || '?'); return t; },
+    async probeReady(inst) { const t = await status(inst); applied.delete(inst.id); await reapply(inst, parseStatus(t).map || '?'); await giveBans(inst); return t; },
+    access,
     afterExit: (inst) => putBack(inst),
     onDelete(inst) { if (borrowed(inst)) { putBack(inst); fs.rmSync(game(inst, 'cfg', ownCfg(inst)), { force: true }); } },
     async stop(inst) { await rcon(inst, 'quit', 4000).catch((e) => { if (!/closed|ECONNRESET/i.test(e.message)) throw e; }); },
@@ -269,7 +299,13 @@ module.exports = function sourceGame(D) {
     },
     async players(inst, ctx) { const st = parseStatus(await status(inst)); ctx.cache.status = st; ctx.cache.statusAt = Date.now(); return st.players.map((p) => ({ id: p.id, name: p.name, ping: p.ping, steamId: p.steam })); },
     async kick(inst, id, ctx) { const n = parseInt(id, 10); if (!(n >= 0)) throw new Error('Unknown player.'); await mod.command(inst, `kickid ${n}`, ctx); },
-    async ban(inst, id, ctx) { const n = parseInt(id, 10); if (!(n >= 0)) throw new Error('Unknown player.'); await mod.command(inst, D.banCmd ? D.banCmd(n) : `banid 0 ${n} kick`, ctx); await mod.command(inst, 'writeid', ctx); },
+    // Banned from the Players list: with the player's Steam ID it goes on BSSU's ban list, so it lasts. Without one (CS2 doesn't show it), the game's own ban is used.
+    async ban(inst, id, ctx, name) {
+      const n = parseInt(id, 10); if (!(n >= 0)) throw new Error('Unknown player.');
+      let sid = null; try { const p = parseStatus(await status(inst)).players.find((x) => String(x.id) === String(n)); sid = p && A.steam64(p.steam || ''); } catch {}
+      if (sid) return access.bans.add(inst, sid, ctx, { name });
+      await mod.command(inst, D.banCmd ? D.banCmd(n) : `banid 0 ${n} kick`, ctx); if (!borrowed(inst)) await mod.command(inst, 'writeid', ctx);
+    },
 
     onOptionsChanged() {},
     settings: {

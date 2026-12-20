@@ -45,7 +45,8 @@ function applyTheme(th, persist) {
 }
 try { applyTheme(JSON.parse(localStorage.getItem('gsh-theme') || 'null')); } catch {}
 
-function toast(msg, err) { const d = document.createElement('div'); d.textContent = msg; if (err) d.className = 'err'; $('#toast').append(d); setTimeout(() => d.remove(), err ? 8000 : 3500); }
+// An open window sits above the rest of the page, so messages go inside it while one is open.
+function toast(msg, err) { if (!msg) return; const d = document.createElement('div'); d.textContent = msg; if (err) d.className = 'err'; const box = $('#toast'); const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body; if (box.parentNode !== host) host.append(box); box.append(d); setTimeout(() => d.remove(), err ? 8000 : 3500); }
 async function api(path, body) {
   const r = await fetch(path, body !== undefined ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   const j = await r.json().catch(() => ({}));
@@ -613,7 +614,7 @@ async function openWizard(gid) {
     $$('select[data-cf]').forEach((x) => x.onchange = () => { fieldHelp(); const f = g.createFields.find((y) => y.key === x.dataset.cf); const n = f.optionPlayers && f.optionPlayers[f.options.indexOf(x.value)]; if (n) $('#wMax').value = n; }); fieldHelp();
     $('#wClose').onclick = $('#wCancel').onclick = () => dlg.close();
     $('#wCreate').onclick = act(async () => {
-      if (gid === 'minecraft' && !$('#wEula').checked) throw new Error('Tick the box to agree to the Minecraft EULA first.');
+      if (gid === 'minecraft' && !$('#wEula').checked) { const l = $('#wEula').closest('label'); l.scrollIntoView({ block: 'center', behavior: 'smooth' }); l.classList.remove('flash'); void l.offsetWidth; l.classList.add('flash'); throw new Error('Tick the box to agree to the Minecraft EULA first.'); }
       if (isPack() && !(W.pack && $('#wPackVer') && $('#wPackVer').value)) throw new Error('Pick a modpack and version first.');
       const b = { game: gid, flavor: W.flavor, version: isPack() ? undefined : $('#wVer').value, name: $('#wName').value.trim(), port: Number($('#wPort').value), maxPlayers: Number($('#wMax').value),
         autoStart: $('#wBoot').checked, startAfterInstall: $('#wStart').checked, memoryMB: $('#wMem') ? Number($('#wMem').value) : undefined, eulaAccepted: gid === 'minecraft' ? $('#wEula').checked : undefined };
@@ -1064,7 +1065,69 @@ async function tabSettings(s, el) {
 }
 
 // ---- players
+// ---- players: who's on, the whitelist and the ban list
+const playersSub = {};
 async function tabPlayers(s, el) {
+  // Games without a whitelist don't get a Whitelist section.
+  const acc = await api(`/api/i/${s.id}/access`).catch(() => null);
+  const subs = [['online', 'Online'], ...(acc && acc.whitelist.supported ? [['whitelist', 'Whitelist']] : []), ...(acc && acc.bans.supported ? [['bans', 'Bans']] : [])];
+  const sub = subs.some(([k]) => k === playersSub[s.id]) ? playersSub[s.id] : 'online';
+  el.innerHTML = `<div class="subtabs">${subs.map(([k, l]) => `<button class="btn ${sub === k ? 'active' : ''}" data-psub="${k}">${l}</button>`).join('')}</div><div id="psBody"></div>`;
+  $$('[data-psub]', el).forEach((b) => b.onclick = () => { playersSub[s.id] = b.dataset.psub; tabPlayers(s, el); });
+  const body = $('#psBody');
+  if (sub === 'online') return tabOnline(s, body);
+  return tabAccess(s, body, sub);
+}
+
+async function tabAccess(s, el, which) {
+  const what = which === 'bans' ? 'ban list' : 'whitelist';
+  el.innerHTML = '<div class="muted">Loading…</div>';
+  let a; try { a = (await api(`/api/i/${s.id}/access`))[which]; } catch (e) { el.innerHTML = `<div class="banner">${esc(e.message)}</div>`; return; }
+  if (!$('#psBody') || $('#psBody') !== el) return;
+  if (!a.supported) { el.innerHTML = `<div class="card"><b>No ${what}</b><div class="muted" style="margin-top:6px">${esc(a.reason || `This game has no ${what}.`)}</div></div>`; return; }
+  const redraw = () => tabAccess(s, el, which);
+  const send = (body) => api(`/api/i/${s.id}/access/${which}`, body);
+  // A whitelist that's off shows only the button to turn it on. Nothing is turned on by itself.
+  if (which === 'whitelist' && a.on === false) {
+    el.innerHTML = `<div class="card"><div class="row between"><div><b>The whitelist is off</b><div class="muted small" style="margin-top:4px">Anyone can join right now. Turn it on to let in only the players you pick.</div>
+      ${a.note ? `<div class="muted small" style="margin-top:4px">${esc(a.note)}</div>` : ''}</div><button class="btn primary" id="wlOn">Turn on whitelist</button></div></div>`;
+    $('#wlOn').onclick = act(async () => {
+      if (!await ask(`Turn on the whitelist for ${s.name}?\n\nOnly players on the list will be able to join.${stateOf(s.id) !== 'stopped' ? ' Players who are on now and not on the list may be kicked.' : ''}`, { yes: 'Turn on' })) return '';
+      await send({ action: 'on' }); await redraw(); return 'Whitelist on. Add the players who can join.';
+    }, (m) => m || 'Nothing was changed.');
+    return;
+  }
+  const extra = a.extra;
+  el.innerHTML = `<div class="card">
+      ${which === 'whitelist' ? `<div class="row between" style="margin-bottom:8px"><div><b>Whitelist is on</b><span class="muted small"> · only these players can join</span></div>${a.setOn ? '<button class="btn sm" id="wlOff">Turn off whitelist</button>' : ''}</div>` : ''}
+      ${a.note ? `<div class="muted small" style="margin-bottom:10px">${esc(a.note)}</div>` : ''}
+      ${a.hint ? `<form id="acF" class="row" style="gap:8px;flex-wrap:wrap"><input id="acW" placeholder="${esc(a.hint)}" style="width:320px" autocomplete="off">
+        ${extra ? `<input id="acX" placeholder="${esc(extra.label)}" title="${esc(extra.help || '')}" style="width:200px" autocomplete="off">` : ''}
+        <button class="btn ${which === 'bans' ? 'danger' : 'primary'}">${which === 'bans' ? 'Ban' : 'Add'}</button></form>` : ''}
+      ${a.error ? `<div class="banner" style="margin-top:10px">Couldn't read the ${what}: ${esc(a.error)}</div>` : ''}
+    </div>
+    <div class="card" style="padding:4px 10px;margin-top:12px"><table><thead><tr><th>${which === 'bans' ? 'Banned' : 'Player'} (${a.list.length})</th><th></th></tr></thead><tbody>
+    ${a.list.map((p, i) => `<tr><td><b>${p.url ? `<a href="${esc(p.url)}" target="_blank">${esc(p.name)}</a>` : esc(p.name)}</b>${p.detail ? `<div class="muted small">${esc(p.detail)}</div>` : ''}</td>
+      <td style="text-align:right"><button class="btn sm" data-acr="${i}">${which === 'bans' ? 'Unban' : 'Remove'}</button></td></tr>`).join('') || `<tr><td class="muted" colspan="2">${which === 'bans' ? 'No one is banned.' : 'No one is on the whitelist yet.'}</td></tr>`}
+    </tbody></table></div>`;
+  if ($('#wlOff')) $('#wlOff').onclick = act(async () => {
+    if (!await ask(`Turn off the whitelist for ${s.name}?\n\nAnyone will be able to join again. The list is kept.`, { yes: 'Turn off' })) return '';
+    await send({ action: 'off' }); await redraw(); return 'Whitelist off. Anyone can join.';
+  }, (m) => m || 'Nothing was changed.');
+  if ($('#acF')) $('#acF').onsubmit = act(async (e) => {
+    e.preventDefault(); const who = $('#acW').value.trim(); if (!who) throw new Error(`Type ${a.hint.replace(/^[A-Z]/, (c) => c.toLowerCase())} first.`);
+    if (which === 'bans' && !await ask(`Ban ${who}?`, { yes: 'Ban', danger: true })) return '';
+    await send({ action: 'add', who, ...(extra ? { [extra.key]: $('#acX').value } : {}) }); await redraw();
+    return which === 'bans' ? `${who} is banned.` : `${who} can join.`;
+  }, (m) => m);
+  $$('[data-acr]', el).forEach((b) => b.onclick = act(async () => {
+    const p = a.list[Number(b.dataset.acr)];
+    if (!await ask(which === 'bans' ? `Unban ${p.name}?\n\nThey'll be able to join again.` : `Remove ${p.name} from the whitelist?\n\nThey won't be able to join while the whitelist is on.`, { yes: which === 'bans' ? 'Unban' : 'Remove' })) return '';
+    await send({ action: 'remove', id: p.id, name: p.name }); await redraw(); return which === 'bans' ? `${p.name} is unbanned.` : `${p.name} was removed.`;
+  }, (m) => m));
+}
+
+async function tabOnline(s, el) {
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><form id="bc" class="row"><input id="bcI" placeholder="Message to everyone" style="width:340px"><button class="btn">Broadcast</button></form><button class="btn" id="pr">Refresh</button></div><div id="se"></div>
     <div class="card" style="padding:4px 10px"><table><thead><tr><th>Player</th><th></th><th></th></tr></thead><tbody id="pl"><tr><td class="muted">Loading…</td></tr></tbody></table></div>`;
   let ed = null; // stat editor state (Palworld)
@@ -1118,7 +1181,7 @@ async function tabPlayers(s, el) {
       ${ed && ed.on ? `<button class="btn sm" data-edit="${esc(p.id)}">Edit stats</button>` : ''} <button class="btn sm" data-kick="${esc(p.id)}">Kick</button> <button class="btn sm danger" data-ban="${esc(p.id)}">Ban</button></td></tr>`).join('') || '<tr><td class="muted" colspan="3">No one is online.</td></tr>';
     $$('[data-edit]').forEach((b) => b.onclick = act(() => editStats(ps.find((p) => p.id === b.dataset.edit), b)));
     $$('[data-kick]').forEach((b) => b.onclick = act(async () => { await api(`/api/i/${s.id}/kick`, { id: b.dataset.kick }); setTimeout(load, 1500); }, 'Kicked'));
-    $$('[data-ban]').forEach((b) => b.onclick = act(async () => { if (!await ask(`Ban ${b.dataset.ban}?`, { yes: 'Ban', danger: true })) return; await api(`/api/i/${s.id}/ban`, { id: b.dataset.ban }); setTimeout(load, 1500); toast('Banned'); }));
+    $$('[data-ban]').forEach((b) => b.onclick = act(async () => { if (!await ask(`Ban ${b.dataset.ban}?`, { yes: 'Ban', danger: true })) return; await api(`/api/i/${s.id}/ban`, { id: b.dataset.ban, name: (ps.find((p) => p.id === b.dataset.ban) || {}).name }); setTimeout(load, 1500); toast('Banned'); }));
     $$('[data-pa]').forEach((b) => b.onclick = act(() => api(`/api/i/${s.id}/command`, { command: b.dataset.pa }), 'Done'));
   };
   $('#pr').onclick = load;

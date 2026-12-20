@@ -23,7 +23,9 @@ async function framework(inst, ctx, api, atStart) {
 const smFile = (n) => (/\.smx$/i.test(n) ? 'addons/sourcemod/plugins' : /\.txt$/i.test(n) ? 'addons/sourcemod/gamedata' : null);
 const stock = (id, name, description, map, prefix, extra = {}) => ({ id, name, description, map, prefix, players: 24, ...extra });
 
+const { steam3 } = require('../lib/access');
 module.exports = sourceGame({
+  steamIdForm: steam3,
   id: 'tf2', name: 'Team Fortress 2', letter: 'TF', color: '#cf6a3a', steamIcon: 440, app: 232250, tokenApp: 440, tokenNeeded: false, workshopApp: 440,
   description: 'Team Fortress 2 dedicated server: every official mode, or community modes like Dodgeball, Deathrun and Prop Hunt.',
   howto: 'In Team Fortress 2: turn on the developer console in Options → Keyboard → Advanced, press ~, type connect and the address, then Enter.',

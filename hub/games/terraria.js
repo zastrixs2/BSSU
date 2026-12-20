@@ -97,6 +97,69 @@ async function workshopInstall(inst, id, ctx, seen = new Set()) {
   return item;
 }
 
+
+// ---------------------------------------------------------------- whitelist and bans
+// Terraria keeps bans in banlist.txt ("//name" then the IP). It bans by IP, so only players who are online can be banned; the file is read
+// every time someone joins, so removing one works right away. TShock keeps bans in tshock/tshock.sqlite (BSSU only reads it, changes go
+// through TShock's own commands) and has a whitelist of IP addresses (tshock/whitelist.txt).
+const A = require('../lib/access');
+const tsh = (inst, ...p) => path.join(inst.dir, 'tshock', ...p);
+const banTxt = (inst) => path.join(inst.dir, 'banlist.txt');
+function vanillaBans(inst) {
+  let l; try { l = fs.readFileSync(banTxt(inst), 'utf8').split(/\r?\n/); } catch { return []; }
+  const out = []; for (let i = 0; i < l.length; i++) { const m = l[i].match(/^\/\/(.*)$/); if (m && l[i + 1] && !l[i + 1].startsWith('//')) { out.push({ id: l[i + 1].trim(), name: m[1].trim() || l[i + 1].trim(), detail: l[i + 1].trim() }); i++; } }
+  return out;
+}
+const tsConfig = (inst) => { try { return JSON.parse(fs.readFileSync(tsh(inst, 'config.json'), 'utf8')); } catch { return null; } };
+const wlLines = (inst) => { try { return fs.readFileSync(tsh(inst, 'whitelist.txt'), 'utf8').split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !x.startsWith('#')); } catch { return []; } };
+const saveWl = (inst, l) => { fs.mkdirSync(tsh(inst), { recursive: true }); fs.writeFileSync(tsh(inst, 'whitelist.txt'), l.join('\r\n') + (l.length ? '\r\n' : '')); };
+const isIp = (t) => /^(\d{1,3})(\.\d{1,3}){3}$/.test(t) && t.split('.').every((n) => Number(n) < 256);
+const qName = (n) => String(n).replace(/"/g, '').trim();
+const MAXTICKS = 3155378975999999999n;
+function tsBans(inst) {
+  const now = BigInt(Date.now()) * 10000n + 621355968000000000n; // .NET ticks
+  return A.readDb(tsh(inst, 'tshock.sqlite'), 'SELECT TicketNumber, Identifier, Reason, Expiration FROM PlayerBans').filter((r) => { try { return BigInt(r.Expiration) > now; } catch { return true; } })
+    .map((r) => { const [kind, ...rest] = String(r.Identifier).split(':'); const who = rest.join(':'); return { id: String(r.TicketNumber), name: who || r.Identifier, detail: [{ acc: 'account', name: 'character name', ip: 'IP address', uuid: 'device' }[kind] || kind, r.Reason && r.Reason !== 'Banned.' ? r.Reason : '', (() => { try { return BigInt(r.Expiration) >= MAXTICKS - 10n ** 12n ? '' : 'temporary'; } catch { return ''; } })()].filter(Boolean).join(' · ') }; });
+}
+const terrAccess = {
+  whitelistWhy: (inst) => (inst.flavor === 'tshock' ? '' : `Terraria${inst.flavor === 'tmodloader' ? ' with mods' : ''} has no whitelist. Set a join password in Settings, or make a TShock server, which has one.`),
+  whitelist: {
+    supported: (inst) => inst.flavor === 'tshock',
+    hint: 'IP address, like 203.0.113.7',
+    note: "TShock's whitelist goes by IP address: each player can see theirs at whatismyip.com. Players on this PC use 127.0.0.1.",
+    on: (inst) => !!((tsConfig(inst) || {}).Settings || {}).EnableWhitelist,
+    async setOn(inst, on, ctx) {
+      const c = tsConfig(inst); if (!c) throw new Error('Start the server once first, so TShock makes its settings.');
+      c.Settings = { ...(c.Settings || {}), EnableWhitelist: on }; fs.writeFileSync(tsh(inst, 'config.json'), JSON.stringify(c, null, 2));
+      if (on && !wlLines(inst).includes('127.0.0.1')) saveWl(inst, ['127.0.0.1', ...wlLines(inst)]);
+      if (ctx.running) ctx.send('reload');
+    },
+    list: (inst) => wlLines(inst).map((ip) => ({ id: ip, name: ip, detail: ip === '127.0.0.1' ? 'this PC' : '' })),
+    async add(inst, who, ctx) { const ip = who.trim(); if (!isIp(ip)) throw new Error("TShock's whitelist needs an IP address, like 203.0.113.7."); if (!wlLines(inst).includes(ip)) saveWl(inst, [...wlLines(inst), ip]); if (ctx.running) ctx.send('reload'); return { name: ip }; },
+    async remove(inst, id, ctx) { saveWl(inst, wlLines(inst).filter((x) => x !== id)); if (ctx.running) ctx.send('reload'); },
+  },
+  bans: {
+    hint: (inst) => (inst.flavor === 'tshock' ? 'Player name' : ''),
+    note: (inst) => (inst.flavor === 'tshock' ? 'Ban players from the Players list, or type a name. A name typed here bans that character name.' : 'Terraria bans by IP address, so ban players from the Players list while they are on. Removing a ban works right away.'),
+    list(inst) {
+      if (inst.flavor !== 'tshock') return vanillaBans(inst);
+      const q = A.queued(inst, 'bans'); const gone = new Set(q.filter((x) => x.remove).map((x) => x.key));
+      return [...tsBans(inst).filter((b) => !gone.has(b.id)), ...q.filter((x) => !x.remove).map((x) => ({ id: 'q:' + x.key, name: x.key, detail: 'banned when the server starts' }))];
+    },
+    async add(inst, who, ctx) {
+      if (inst.flavor !== 'tshock') { if (!ctx.running) throw new Error('Terraria bans by IP address: start the server and ban the player from the Players list while they are on.'); ctx.send(`ban ${who}`); await U.sleep(600); if (!vanillaBans(inst).some((b) => b.name === who)) throw new Error(`${who} isn't on the server right now. Terraria can only ban players who are on.`); return { name: who }; }
+      const n = qName(who); if (!n) throw new Error('Type a player name.');
+      if (ctx.running) { ctx.send(`ban add "name:${n}" "Banned" -e`); await U.sleep(800); } else A.queue(inst, { list: 'bans', key: n, cmd: `ban add "name:${n}" "Banned" -e` });
+      return { name: n };
+    },
+    async remove(inst, id, ctx) {
+      if (inst.flavor !== 'tshock') { const l = fs.readFileSync(banTxt(inst), 'utf8').split(/\r?\n/); const out = []; for (let i = 0; i < l.length; i++) { if (l[i].startsWith('//') && (l[i + 1] || '').trim() === id) { i++; continue; } out.push(l[i]); } fs.writeFileSync(banTxt(inst), out.join('\r\n')); return; }
+      if (id.startsWith('q:')) { inst.accessQueue = (inst.accessQueue || []).filter((x) => !(x.list === 'bans' && x.key === id.slice(2))); return; }
+      if (!/^\d+$/.test(id)) throw new Error('Unknown ban.');
+      if (ctx.running) { ctx.send(`ban del ${id}`); await U.sleep(800); } else A.queue(inst, { list: 'bans', key: id, remove: true, cmd: `ban del ${id}` });
+    },
+  },
+};
 module.exports = {
   id: 'terraria',
   name: 'Terraria',
@@ -149,6 +212,8 @@ module.exports = {
   },
   async kick(inst, id, ctx) { ctx.send(inst.flavor === 'tshock' ? `kick "${id}"` : `kick ${id}`); },
   async ban(inst, id, ctx) { ctx.send(inst.flavor === 'tshock' ? `ban add "${id}"` : `ban ${id}`); },
+  access: terrAccess,
+  async onReady(inst, ctx) { if (inst.flavor === 'tshock') await A.flush(inst, async (q) => { ctx.send(q.cmd); await U.sleep(400); }); },
 
   // Options and the Settings tab show the same port and player limit.
   onOptionsChanged(inst) { if (fs.existsSync(cfgFile(inst))) U.writeKV(cfgFile(inst), { port: inst.port, maxplayers: inst.maxPlayers }); },

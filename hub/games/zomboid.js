@@ -123,6 +123,37 @@ function writePreset(inst, w, preset) {
   fs.writeFileSync(luaFile(inst, w), fs.readFileSync(f, 'utf8').replace(/^\s*return\s*\{/, 'SandboxVars = {').replace(/^(\s*)Version\s*=/m, '$1VERSION ='));
 }
 
+// ---- whitelist and bans. Accounts live in Zomboid/db/<world>.db (BSSU only reads it). The whitelist is on when "Open" is false: then only
+// accounts already there can join. Changes go through the server's own commands; made while it's off, they're sent when it next starts.
+const A = require('../lib/access');
+const dbFile = (inst) => home(inst, 'db', `${world(inst)}.db`);
+const accounts = (inst) => A.readDb(dbFile(inst), 'SELECT username, role, steamid, lastConnection FROM whitelist WHERE world = ? OR world IS NULL OR world = \'\'', world(inst));
+const pzName = (n) => { const t = clean(n).replace(/"/g, '').trim(); if (!t || t.length > 40) throw new Error('Type a player name.'); return t; };
+const pzSend = (inst, ctx, list, key, cmd, remove) => { if (ctx.running) ctx.send(cmd); else A.queue(inst, { list, key, cmd, remove }); };
+const pending = (inst, list, rows) => { const q = A.queued(inst, list); const gone = new Set(q.filter((x) => x.remove).map((x) => x.key)); return [...rows.filter((r) => !gone.has(r.id)), ...q.filter((x) => !x.remove && !rows.some((r) => r.id === x.key)).map((x) => ({ id: x.key, name: x.key, detail: 'added when the server starts' }))]; };
+const pzAccess = {
+  whitelist: {
+    hint: 'Player name',
+    extra: { key: 'password', label: 'Password (optional)', help: 'The player types it the first time they join.' },
+    note: 'With the whitelist on, only these accounts can join. Everyone who has joined before already has one.',
+    on: (inst) => iniValue(inst, 'Open') === 'false',
+    async setOn(inst, on, ctx) { U.writeKV(iniFile(inst), { Open: on ? 'false' : 'true' }); if (ctx.running) ctx.send(`changeoption Open "${on ? 'false' : 'true'}"`); },
+    list: (inst) => pending(inst, 'whitelist', accounts(inst).filter((a) => a.role !== 1).map((a) => ({ id: a.username, name: a.username, detail: [a.role === 7 ? 'admin' : a.role >= 4 ? 'staff' : '', a.lastConnection ? `last on ${String(a.lastConnection).slice(0, 10)}` : 'never joined'].filter(Boolean).join(' · ') }))),
+    async add(inst, who, ctx, b = {}) { const n = pzName(who); const pw = String(b.password || '').replace(/"/g, ''); pzSend(inst, ctx, 'whitelist', n, `adduser "${n}"${pw ? ` "${pw}"` : ''}`); if (ctx.running) await U.sleep(800); return { name: n }; },
+    async remove(inst, id, ctx) { const n = pzName(id); pzSend(inst, ctx, 'whitelist', n, `removeuserfromwhitelist "${n}"`, true); if (ctx.running) await U.sleep(800); },
+  },
+  bans: {
+    hint: 'Player name or Steam ID',
+    note: 'Ban players from the Players list, or type a name or paste a Steam ID.',
+    list: (inst) => pending(inst, 'bans', [
+      ...accounts(inst).filter((a) => a.role === 1).map((a) => ({ id: a.username, name: a.username, detail: 'account' })),
+      ...A.readDb(dbFile(inst), 'SELECT steamid, reason FROM bannedid').map((r) => ({ id: r.steamid, name: r.steamid, detail: ['Steam ID', r.reason].filter(Boolean).join(' · '), url: `https://steamcommunity.com/profiles/${r.steamid}` })),
+    ]),
+    async add(inst, who, ctx) { const sid = A.steam64(who); const key = sid || pzName(who); pzSend(inst, ctx, 'bans', key, sid ? `banid ${sid}` : `banuser "${key}"`); if (ctx.running) await U.sleep(800); return { name: key }; },
+    async remove(inst, id, ctx) { const sid = /^\d{17}$/.test(id) ? id : null; const key = sid || pzName(id); pzSend(inst, ctx, 'bans', key, sid ? `unbanid ${sid}` : `unbanuser "${key}"`, true); if (ctx.running) await U.sleep(800); },
+  },
+};
+
 const mod = {
   id: 'zomboid', name: 'Project Zomboid', letter: 'Z', color: '#b5532f', steamIcon: GAME,
   description: 'Project Zomboid (Build 42) dedicated server with Workshop mods and every sandbox setting.',
@@ -167,7 +198,9 @@ const mod = {
     ctx.cache.players = names; return names.map((n) => ({ id: n, name: n }));
   },
   async kick(inst, id, ctx) { ctx.send(`kick "${clean(id).replace(/"/g, '')}"`); },
-  async ban(inst, id, ctx) { ctx.send(`banuser "${clean(id).replace(/"/g, '')}"`); },
+  async ban(inst, id, ctx) { await pzAccess.bans.add(inst, id, ctx); },
+  access: pzAccess,
+  onReady: (inst, ctx) => A.flush(inst, async (q) => { ctx.send(q.cmd); await U.sleep(400); }),
 
   onOptionsChanged(inst) { if (fs.existsSync(iniFile(inst))) U.writeKV(iniFile(inst), { DefaultPort: inst.port, UDPPort: inst.port + 1, MaxPlayers: inst.maxPlayers }); },
   settings: {

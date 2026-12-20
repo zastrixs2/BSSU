@@ -83,6 +83,30 @@ function ensureSettings(inst) {
 }
 const adminPw = (inst) => ((getRaw(inst) || {}).AdminPassword || '').replace(/^"|"$/g, '');
 
+// ---- ban list: Pal/Saved/SaveGames/banlist.txt, one ID per line (steam_7656...). The server reads it at start; while it runs, the REST API bans and unbans.
+const A = require('../lib/access');
+const banFile = (inst) => path.join(inst.dir, 'Pal', 'Saved', 'SaveGames', 'banlist.txt');
+const banLines = (inst) => { try { return fs.readFileSync(banFile(inst), 'utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean); } catch { return []; } };
+const saveBans = (inst, l) => { fs.mkdirSync(path.dirname(banFile(inst)), { recursive: true }); fs.writeFileSync(banFile(inst), l.length ? l.join('\r\n') + '\r\n' : ''); };
+const palId = (who) => { const t = String(who).trim(); if (/^(steam|xbox|gdk)_\w+$/i.test(t)) return t; return 'steam_' + A.needSteam(t); };
+const palAccess = {
+  whitelistWhy: 'Palworld has no whitelist. To keep strangers out, set a join password in Settings (Server password).',
+  bans: {
+    hint: 'Steam ID or steamcommunity.com/profiles/ link',
+    note: 'Ban players from the Players list, or paste their Steam ID here.',
+    list: (inst) => banLines(inst).map((id) => ({ id, name: (inst.banNames || {})[id] || id, detail: (inst.banNames || {})[id] ? id : '', url: /^steam_\d{17}$/.test(id) ? `https://steamcommunity.com/profiles/${id.slice(6)}` : '' })),
+    async add(inst, who, ctx, b = {}) {
+      const id = palId(who); if (b.name) inst.banNames = { ...(inst.banNames || {}), [id]: String(b.name).slice(0, 60) };
+      if (ctx.running) await rest(inst, 'POST', 'ban', { userid: id, message: 'Banned' }).catch(() => {});
+      if (!banLines(inst).includes(id)) saveBans(inst, [...banLines(inst), id]); return { name: (inst.banNames || {})[id] || id };
+    },
+    async remove(inst, id, ctx) {
+      if (ctx.running) await rest(inst, 'POST', 'unban', { userid: id }).catch(() => {});
+      saveBans(inst, banLines(inst).filter((x) => x !== id)); if (inst.banNames) delete inst.banNames[id];
+    },
+  },
+};
+
 async function rest(inst, method, ep, body) {
   const s = getRaw(inst) || {};
   const r = await fetch(`http://127.0.0.1:${s.RESTAPIPort || 8212}/v1/api/${ep}`, {
@@ -452,7 +476,8 @@ module.exports = {
     return (r.players || []).map((p) => ({ name: p.name, id: p.userId, uid: p.playerId, detail: `Lv ${p.level} · ${Math.round(p.ping || 0)} ms` }));
   },
   async kick(inst, id) { await rest(inst, 'POST', 'kick', { userid: id, message: 'Kicked' }); },
-  async ban(inst, id) { await rest(inst, 'POST', 'ban', { userid: id, message: 'Banned' }); },
+  async ban(inst, id, ctx, name) { await palAccess.bans.add(inst, id, { running: true }, { name }); },
+  access: palAccess,
 
   settings: {
     get(inst) {

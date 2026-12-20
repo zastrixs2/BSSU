@@ -441,6 +441,54 @@ async function packFetch(source, ref, hub, ctx, version) {
 const props = (inst) => U.readKV(propsFile(inst));
 const isWorld = (d) => fs.existsSync(path.join(d, 'level.dat'));
 
+// ---------------------------------------------------------------- whitelist and bans
+// The server keeps them in whitelist.json and banned-players.json. While it runs, its own commands change them (it rewrites the files);
+// while it's stopped, BSSU edits the files, looking the player up at Mojang like the server would.
+const A = require('../lib/access');
+const jsonList = (inst, f) => { try { const v = JSON.parse(fs.readFileSync(path.join(inst.dir, f), 'utf8')); return Array.isArray(v) ? v : []; } catch { return []; } };
+const saveList = (inst, f, l) => fs.writeFileSync(path.join(inst.dir, f), JSON.stringify(l, null, 2));
+const online = (inst) => String(props(inst)['online-mode'] ?? 'true') !== 'false';
+const mcName = (n) => { const t = String(n || '').trim(); if (!/^[A-Za-z0-9_]{2,16}$/.test(t)) throw new Error('Type a Minecraft player name (letters, numbers and _).'); return t; };
+// After a command the server writes the file a moment later; wait for the change so the list shown is up to date.
+async function settle(inst, f, test) { for (let i = 0; i < 20; i++) { if (test(jsonList(inst, f))) return; await U.sleep(150); } }
+const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const mcAccess = {
+  whitelist: {
+    hint: 'Minecraft player name',
+    note: 'Only players on this list can join while it is on. Server operators can always join.',
+    on: (inst) => String(props(inst)['white-list']) === 'true',
+    async setOn(inst, on, ctx) {
+      if (ctx.running) ctx.send(on ? 'whitelist on' : 'whitelist off');
+      // enforce-whitelist kicks players who are already on and not on the list.
+      U.writeKV(propsFile(inst), { 'white-list': on ? 'true' : 'false', 'enforce-whitelist': on ? 'true' : 'false' });
+    },
+    list: (inst) => jsonList(inst, 'whitelist.json').map((p) => ({ id: p.name, name: p.name })),
+    async add(inst, who, ctx) {
+      const n = mcName(who); if (jsonList(inst, 'whitelist.json').some((p) => sameName(p.name, n))) return { name: n };
+      if (ctx.running) { ctx.send(`whitelist add ${n}`); await settle(inst, 'whitelist.json', (l) => l.some((p) => sameName(p.name, n))); return { name: n }; }
+      const p = await A.minecraftId(n, online(inst)); saveList(inst, 'whitelist.json', [...jsonList(inst, 'whitelist.json'), p]); return p;
+    },
+    async remove(inst, id, ctx) {
+      if (ctx.running) { ctx.send(`whitelist remove ${mcName(id)}`); return settle(inst, 'whitelist.json', (l) => !l.some((p) => sameName(p.name, id))); }
+      saveList(inst, 'whitelist.json', jsonList(inst, 'whitelist.json').filter((p) => !sameName(p.name, id)));
+    },
+  },
+  bans: {
+    hint: 'Minecraft player name',
+    list: (inst) => jsonList(inst, 'banned-players.json').map((p) => ({ id: p.name, name: p.name, detail: [p.reason && p.reason !== 'Banned by an operator.' ? p.reason : '', p.created ? 'since ' + p.created.slice(0, 10) : ''].filter(Boolean).join(' · ') })),
+    async add(inst, who, ctx) {
+      const n = mcName(who); if (jsonList(inst, 'banned-players.json').some((p) => sameName(p.name, n))) return { name: n };
+      if (ctx.running) { ctx.send(`ban ${n}`); await settle(inst, 'banned-players.json', (l) => l.some((p) => sameName(p.name, n))); return { name: n }; }
+      const p = await A.minecraftId(n, online(inst)); const now = new Date().toISOString().replace('T', ' ').replace(/\..*/, ' +0000');
+      saveList(inst, 'banned-players.json', [...jsonList(inst, 'banned-players.json'), { ...p, created: now, source: 'BSSU', expires: 'forever', reason: 'Banned by an operator.' }]); return p;
+    },
+    async remove(inst, id, ctx) {
+      if (ctx.running) { ctx.send(`pardon ${mcName(id)}`); return settle(inst, 'banned-players.json', (l) => !l.some((p) => sameName(p.name, id))); }
+      saveList(inst, 'banned-players.json', jsonList(inst, 'banned-players.json').filter((p) => !sameName(p.name, id)));
+    },
+  },
+};
+
 module.exports = {
   id: 'minecraft',
   name: 'Minecraft',
@@ -491,6 +539,7 @@ module.exports = {
   async kick(inst, id, ctx) { ctx.send(`kick ${id}`); },
   async ban(inst, id, ctx) { ctx.send(`ban ${id}`); },
   playerActions: [{ label: 'Op', cmd: 'op {id}' }, { label: 'Deop', cmd: 'deop {id}' }],
+  access: mcAccess,
 
   // Options and the Settings tab show the same port and player limit.
   onOptionsChanged(inst) { if (fs.existsSync(propsFile(inst))) U.writeKV(propsFile(inst), { 'server-port': inst.port, 'max-players': inst.maxPlayers }); },

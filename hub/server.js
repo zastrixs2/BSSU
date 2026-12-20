@@ -56,7 +56,11 @@ function log(instId, line, kind = 'out') {
 }
 const hubLog = (m) => log(null, m, 'panel');
 const settingsChanged = (inst) => emit('settings', { inst: inst.id, needsRestart: !!rt(inst.id).needsRestart });
-function setState(inst, state) { rt(inst.id).state = state; emit('state', { inst: inst.id, state }); }
+function setState(inst, state) {
+  const was = rt(inst.id).state; rt(inst.id).state = state; emit('state', { inst: inst.id, state });
+  // Some games need things handed over once they're up (for example a whitelist that lives in a plugin's permissions).
+  const g = gameOf(inst); if (state === 'running' && was !== 'running' && g.onReady) Promise.resolve().then(() => g.onReady(inst, ctxFor(inst))).then(() => saveInstances()).catch((e) => log(inst.id, e.message, 'err'));
+}
 
 function ctxFor(inst) {
   const r = rt(inst.id);
@@ -557,7 +561,27 @@ route('GET', '/api/i/:id/player-stats', async (b, q, m) => { const i = getInst(m
 route('POST', '/api/i/:id/player-stats/get', async (b, q, m) => { const i = getInst(m.id); return needEditor(i).get(i, b); });
 route('POST', '/api/i/:id/player-stats/set', async (b, q, m) => { const i = getInst(m.id); return needEditor(i).set(i, b, b.values || {}, ctxFor(i)); });
 route('POST', '/api/i/:id/kick', async (b, q, m) => { const i = getInst(m.id); await gameOf(i).kick(i, b.id, ctxFor(i)); return { ok: true }; });
-route('POST', '/api/i/:id/ban', async (b, q, m) => { const i = getInst(m.id); await gameOf(i).ban(i, b.id, ctxFor(i)); return { ok: true }; });
+route('POST', '/api/i/:id/ban', async (b, q, m) => { const i = getInst(m.id); await gameOf(i).ban(i, b.id, ctxFor(i), b.name); return { ok: true }; });
+// Whitelist and ban list. A game gives access.whitelist / access.bans (list, add, remove; the whitelist also on/setOn), or a reason it has none.
+async function accessOf(i) {
+  const a = gameOf(i).access || {}; const ctx = ctxFor(i); const out = {};
+  for (const k of ['whitelist', 'bans']) {
+    const L = a[k]; if (!L || (L.supported && !L.supported(i))) { out[k] = { supported: false, reason: (typeof a[k + 'Why'] === 'function' ? a[k + 'Why'](i) : a[k + 'Why']) || '' }; continue; }
+    let list = [], error = ''; try { list = await L.list(i, ctx); } catch (e) { error = e.message; }
+    out[k] = { supported: true, list, error, hint: typeof L.hint === 'function' ? L.hint(i) : L.hint, extra: L.extra || null, setOn: !!L.setOn, note: typeof L.note === 'function' ? L.note(i) : L.note || '', ...(L.on ? { on: await L.on(i) } : {}) };
+  }
+  return out;
+}
+route('GET', '/api/i/:id/access', async (b, q, m) => accessOf(getInst(m.id)));
+route('POST', '/api/i/:id/access/:list', async (b, q, m) => {
+  const i = getInst(m.id); const L = (gameOf(i).access || {})[m.list]; if (!L || !['whitelist', 'bans'].includes(m.list)) throw new Error('This game has no such list.');
+  const ctx = ctxFor(i); const what = m.list === 'bans' ? 'ban list' : 'whitelist';
+  if (b.action === 'add') { const who = String(b.who || '').trim(); if (!who) throw new Error('Type who to add.'); const r = await L.add(i, who, ctx, b); log(i.id, `Added ${(r && r.name) || who} to the ${what}.`, 'panel'); }
+  else if (b.action === 'remove') { await L.remove(i, String(b.id || ''), ctx); log(i.id, `Removed ${b.name || b.id} from the ${what}.`, 'panel'); }
+  else if ((b.action === 'on' || b.action === 'off') && L.setOn) { await L.setOn(i, b.action === 'on', ctx); log(i.id, `Whitelist turned ${b.action}.`, 'panel'); }
+  else throw new Error('Unknown action.');
+  saveInstances(); return accessOf(i);
+});
 
 route('GET', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).settings.get(i); });
 route('POST', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); gameOf(i).settings.set(i, b); saveInstances(); const r = rt(i.id); r.needsRestart = !!r.proc; log(i.id, `Settings saved: ${Object.keys(b).map((k) => k.replace(/^tweak\./, '')).join(', ')}.${r.proc ? ' Restart the server to apply.' : ''}`, 'panel'); settingsChanged(i); return { ok: true }; });

@@ -34,7 +34,9 @@ function writeDownloads(inst, api) {
 }
 const M = (id, name, description, map, extra = {}) => ({ id, name, description, map, players: 16, ...extra });
 
+const { steam2 } = require('../lib/access');
 module.exports = sourceGame({
+  steamIdForm: steam2,
   id: 'gmod', name: "Garry's Mod", letter: 'G', color: '#3fa7ff', steamIcon: 4000, app: 4020, tokenApp: 4000, tokenNeeded: false, workshopApp: APP,
   description: "Garry's Mod dedicated server with TTT, Prop Hunt, DarkRP, Murder and more ready to pick, plus the whole Steam Workshop.",
   howto: "In Garry's Mod: press ~ to open the console, type connect and the address, then Enter.",
