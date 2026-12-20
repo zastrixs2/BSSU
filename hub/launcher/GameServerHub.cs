@@ -89,6 +89,7 @@ static class Program
     {
         WebView2 web = new WebView2();
         Splash splash = new Splash();
+        string lastUrl = Url;
         Stopwatch shown = Stopwatch.StartNew();
         static string ThemeFile { get { return Path.Combine(HubDir, "data", "app-theme.txt"); } }
         async void HideSplash()
@@ -162,9 +163,17 @@ static class Program
                 web.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; Process.Start(e.Uri); };
                 web.CoreWebView2.NavigationStarting += (s, e) =>
                 {
-                    if (!e.Uri.StartsWith("http://localhost:8765") && !e.Uri.StartsWith("http://127.0.0.1:8765")) { e.Cancel = true; Process.Start(e.Uri); }
+                    if (!e.Uri.StartsWith("http://localhost:8765") && !e.Uri.StartsWith("http://127.0.0.1:8765")) { e.Cancel = true; Process.Start(e.Uri); } else lastUrl = e.Uri;
                 };
-                web.CoreWebView2.DocumentTitleChanged += (s, e) => Text = web.CoreWebView2.DocumentTitle;
+                // While BSSU restarts the page can't load. Keep quiet and try again instead of showing the browser's "can't reach this page".
+                web.CoreWebView2.Settings.IsBuiltInErrorPageEnabled = false;
+                web.CoreWebView2.NavigationCompleted += async (s, e) =>
+                {
+                    if (e.IsSuccess || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+                    string again = lastUrl;
+                    await Task.Run(() => { for (int i = 0; i < 40 && !HubUp(); i++) Thread.Sleep(500); EnsureHub(); });
+                    if (!IsDisposed) web.CoreWebView2.Navigate(again);
+                };
                 web.CoreWebView2.WebMessageReceived += OnPageMessage;
                 web.Source = new Uri(Url);
                 await Task.Delay(15000); HideSplash(); // never get stuck on the startup screen

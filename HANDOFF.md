@@ -175,6 +175,10 @@ Each module can export `modpack: { accept, formats, sources: [{id, name, kind: '
 - `hub/build.txt` (in the payload only) is the build time, used to warn before a downgrade.
 - Title bar: `applyTheme` in `hub.js` posts `titlebar:<bg>:<text>` to the desktop app, which colours its window through `DwmSetWindowAttribute`.
 
+## 12m. No localhost on screen
+
+Use `ask()` in `hub.js` for questions, never `confirm`/`prompt`/`alert` (the browser titles those "localhost:8765 says"). The app keeps its own title and retries by itself when the page can't load.
+
 ## 12l. Settings pages
 
 Quick settings and the Settings tab share `SETFORM[id]` in `hub.js` (`saved` from the server, `draft` = not saved yet), so a change typed in one shows in the other. Every save emits the `settings` event and open pages update. `needsRestart` is set when settings are saved while the server runs.

@@ -222,7 +222,7 @@ async function copyText(text) {
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
   toast('Copied!');
 }
-const lanIp = () => [...(S.hub.lanIps || [])].sort((a, b) => (/^192\.168\./.test(b) - /^192\.168\./.test(a)) || (/^(10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(b) - /^(10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a)))[0] || 'localhost';
+const lanIp = () => [...(S.hub.lanIps || [])].sort((a, b) => (/^192\.168\./.test(b) - /^192\.168\./.test(a)) || (/^(10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(b) - /^(10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a)))[0] || '127.0.0.1';
 const HOWTO = {
   palworld: 'In Palworld: Join Multiplayer Game → paste the address in the box at the bottom → Connect.',
   minecraft: 'In Minecraft (Java): Multiplayer → Add Server → paste the address → Done → Join.',
@@ -273,11 +273,28 @@ async function drawShare(s, box) {
 }
 
 // ---------------------------------------------------------------- right-click menu
+// BSSU's own question window (the browser's would be titled "localhost:8765 says"). The first line of text is the title.
+// Answers true, 'alt' (the extra button) or null; with o.input, the typed text or null. Esc and Cancel are null.
+function ask(text, o = {}) {
+  const old = $('#askDlg'); if (old) old.close();
+  const [title, ...rest] = text.split('\n\n'); const d = document.createElement('dialog'); d.id = 'askDlg';
+  d.innerHTML = `<form method="dialog"><div class="dlghead"><h2 style="margin:0">${esc(title)}</h2></div>
+    ${rest.length || o.input !== undefined ? `<div class="dlgbody">${rest.map((p) => `<p>${esc(p)}</p>`).join('')}${o.input !== undefined ? `<input id="askIn" value="${esc(o.input)}" autocomplete="off" style="width:100%">` : ''}</div>` : ''}
+    <div class="dlgfoot"><button type="button" class="btn" id="askNo">Cancel</button>${o.alt ? `<button type="button" class="btn" id="askAlt">${esc(o.alt)}</button>` : ''}<button class="btn ${o.danger ? 'danger' : 'primary'}" id="askYes">${esc(o.yes || 'OK')}</button></div></form>`;
+  document.body.append(d);
+  return new Promise((done) => {
+    let answer = null; const end = (v) => { answer = v; d.close(); };
+    d.onclose = () => { d.remove(); done(answer); };
+    $('form', d).onsubmit = (e) => { e.preventDefault(); end(o.input !== undefined ? $('#askIn', d).value : true); };
+    $('#askNo', d).onclick = () => end(null); if (o.alt) $('#askAlt', d).onclick = () => end('alt');
+    d.showModal(); if (o.input !== undefined) $('#askIn', d).select(); else $(o.danger ? '#askNo' : '#askYes', d).focus();
+  });
+}
 // Servers (sidebar, cards, server page header) get a menu with Start/Stop/Restart/Open/Rename/Delete.
 // Text boxes, and right-clicks directly on selected text, keep the normal Copy/Paste menu; elsewhere the app menu replaces the browser one.
 async function deleteServer(s) {
-  if (!confirm(`Delete the server "${s.name}"?\n\nIt will be stopped and removed from BSSU.`)) return false;
-  const files = confirm(`Also delete its files (worlds, mods, settings) from disk?\n\nOK = delete the files too\nCancel = keep the files (you can re-add or copy them later)`);
+  const pick = await ask(`Delete ${s.name}?\n\nIt will be stopped and removed from BSSU.\n\nYou can keep its files (worlds, mods, settings) on this PC, or delete them too. Deleted files can't be brought back.`, { yes: 'Delete everything', alt: 'Remove, keep files', danger: true });
+  if (!pick) return false; const files = pick === true;
   if (['running', 'starting'].includes(stateOf(s.id))) { toast('Stopping the server first…'); await api(`/api/i/${s.id}/stop`, {}); }
   await api(`/api/i/${s.id}/delete`, { deleteFiles: files });
   await refreshInstances();
@@ -320,11 +337,11 @@ document.addEventListener('contextmenu', (e) => {
       { label: 'Copy invite message', run: async () => copyText(await inviteText(s, await joinInfo(s))) },
       '-',
       { label: 'Start', disabled: on || busy, run: () => api(`/api/i/${s.id}/start`, {}) },
-      { label: 'Stop', disabled: !on, run: async () => { if (confirmPower(s, 'stop')) await api(`/api/i/${s.id}/stop`, {}); } },
-      { label: 'Restart', disabled: !on, run: async () => { if (confirmPower(s, 'restart')) await api(`/api/i/${s.id}/restart`, {}); } },
+      { label: 'Stop', disabled: !on, run: async () => { if (await confirmPower(s, 'stop')) await api(`/api/i/${s.id}/stop`, {}); } },
+      { label: 'Restart', disabled: !on, run: async () => { if (await confirmPower(s, 'restart')) await api(`/api/i/${s.id}/restart`, {}); } },
       '-',
       { label: s.autoStart ? '✓ Start when PC starts' : 'Start when PC starts', run: async () => { await api(`/api/i/${s.id}/options`, { autoStart: !s.autoStart }); await refreshInstances(); render(); } },
-      { label: 'Rename…', run: async () => { const n = prompt('New name for this server:', s.name); if (n && n.trim() && n.trim() !== s.name) { await api(`/api/i/${s.id}/options`, { name: n.trim() }); await refreshInstances(); render(); } } },
+      { label: 'Rename…', run: async () => { const n = await ask('New name for this server', { input: s.name, yes: 'Rename' }); if (n && n.trim() && n.trim() !== s.name) { await api(`/api/i/${s.id}/options`, { name: n.trim() }); await refreshInstances(); render(); } } },
       { label: 'Browse files', run: () => { location.hash = `#/s/${s.id}/files`; } },
       '-',
       { label: 'Delete server…', danger: true, disabled: busy, run: () => deleteServer(s) },
@@ -341,12 +358,12 @@ document.addEventListener('contextmenu', (e) => {
 
 function confirmPower(s, a) {
   const n = (S.status[s.id] || {}).players;
-  return confirm(`${a === 'stop' ? 'Stop' : 'Restart'} ${s.name}?\n\nThe world is saved first. ${n ? `${n} player${n > 1 ? 's' : ''} will be disconnected.` : 'Anyone playing will be disconnected.'}`);
+  return ask(`${a === 'stop' ? 'Stop' : 'Restart'} ${s.name}?\n\nThe world is saved first. ${n ? `${n} player${n > 1 ? 's' : ''} will be disconnected.` : 'Anyone playing will be disconnected.'}`, { yes: a === 'stop' ? 'Stop' : 'Restart', danger: a === 'stop' });
 }
 function bindCommon() {
   $$('[data-go]').forEach((el) => el.onclick = (e) => { if (e.target.closest('button,input,a,select')) return; location.hash = el.dataset.go; });
   $$('[data-act]').forEach((b) => b.onclick = act(async () => {
-    const { act: a, id } = b.dataset; if (['stop', 'restart'].includes(a) && !confirmPower(inst(id), a)) return;
+    const { act: a, id } = b.dataset; if (['stop', 'restart'].includes(a) && !await confirmPower(inst(id), a)) return;
     b.disabled = true;
     if (a === 'install') location.hash = `#/s/${id}/console`;
     await api(`/api/i/${id}/${a}`, {});
@@ -616,7 +633,7 @@ async function renderServer(id, tab) {
   $('#bootT').onchange = async (e) => { const on = e.target.checked; try { await api(`/api/i/${id}/options`, { autoStart: on }); await refreshInstances(); toast(on ? 'Will start when your PC starts.' : 'Won\'t start when your PC starts.'); } catch (err) { e.target.checked = !on; toast(err.message, true); } };
   $('#updBtn').onclick = act(async () => {
     if (stateOf(id) !== 'stopped') throw new Error(`Stop the server first, then update its ${g.name} files.`);
-    if (!confirm(`${s.installed ? 'Update' : 'Install'} the ${g.name} files for ${s.name}?\n\nThis downloads the newest ${g.name} server files for the version this server uses. Do it after ${g.name} gets an update, or if the server won't start. It can take a few minutes. Your worlds and settings stay.\n\nThis doesn't update BSSU itself. That's in the bottom right.`)) return;
+    if (!await ask(`${s.installed ? 'Update' : 'Install'} the ${g.name} files for ${s.name}?\n\nThis downloads the newest ${g.name} server files for the version this server uses. Do it after ${g.name} gets an update, or if the server won't start. It can take a few minutes. Your worlds and settings stay.\n\nThis doesn't update BSSU itself. That's in the bottom right.`, { yes: s.installed ? 'Update' : 'Install' })) return;
     location.hash = `#/s/${id}/console`; await api(`/api/i/${id}/install`, {}); });
   $('#delBtn').onclick = act(() => deleteServer(s));
   main.querySelector('.row.between').dataset.srv = id;   // right-click on the header shows the server menu too
@@ -701,7 +718,7 @@ async function tabOverview(s, el) {
   const ips = (S.hub.lanIps || []).filter((ip) => /^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))/.test(ip));
   const net = S.hub.network || 'portforward';
   const fwd = (S.hub.forwardedPorts || []).includes(Number(s.port));
-  $('#connect').innerHTML = `This PC: <code>localhost:${s.port}</code> · Home network: ${(ips.length ? ips : S.hub.lanIps || []).map((ip) => `<code>${ip}:${s.port}</code>`).join(' ')} · <a href="#/s/${s.id}/options">change port</a><br>` + (
+  $('#connect').innerHTML = `On this PC or your home network: ${(ips.length ? ips : S.hub.lanIps || []).map((ip) => `<code>${ip}:${s.port}</code>`).join(' ')} · <a href="#/s/${s.id}/options">change port</a><br>` + (
     net === 'playit' ? `Friends over the internet: through your <b>playit.gg</b> tunnel. On <a href="https://playit.gg/account/tunnels" target="_blank">playit.gg → Tunnels</a> add a tunnel for <b>${s.protocol} ${s.port}</b> (type: ${s.game === 'minecraft' ? 'Minecraft Java' : s.protocol === 'UDP' ? 'UDP' : 'TCP'}), then give friends the address it shows. <a href="#/settings">Tunnel status →</a>`
     : net === 'lan' ? `Internet play is off (home network only). Change it in <a href="#/settings">Hub settings → Network</a>.`
     : `Friends over the internet: <code>${esc(S.hub.noipHost || S.hub.publicIp || '<your public IP>')}:${s.port}</code>${S.hub.noipHost ? ' <span class="tag">No-IP</span>' : ''} ${fwd ? '<span class="tag">port marked as forwarded</span>' : `— <b>port ${s.port} isn't in your forwarded list.</b> Forward <b>${s.protocol} ${s.port}</b> on your router to ${esc(ips[0] || 'this PC')}, or switch to playit.gg in <a href="#/settings">Hub settings</a>.`}<br>
@@ -804,7 +821,7 @@ function bindSave(s, save, saveRestart) {
   save.onclick = act(async () => (await saveSettings(s) ? (stateOf(s.id) === 'stopped' ? 'Saved. Used from the next start.' : 'Saved. Restart the server to use the new settings.') : 'Nothing to save, no settings were changed.'), (m) => m);
   saveRestart.onclick = act(async () => {
     await saveSettings(s); const on = ['running', 'starting'].includes(stateOf(s.id));
-    if (on && !confirmPower(s, 'restart')) return 'Saved, but not restarted. The server uses the new settings after a restart.';
+    if (on && !await confirmPower(s, 'restart')) return 'Saved, but not restarted. The server uses the new settings after a restart.';
     await api(`/api/i/${s.id}/${on ? 'restart' : 'start'}`, {}); return on ? 'Saved. Restarted.' : 'Saved. Starting.';
   }, (m) => m);
 }
@@ -855,8 +872,8 @@ async function tabWorlds(s, el) {
     </tbody></table></div>`;
   const re = () => tabWorlds(s, el);
   $$('[data-wact]').forEach((b) => b.onclick = act(async () => { await api(`/api/i/${s.id}/worlds/activate`, { id: b.dataset.wact }); re(); }, stateOf(s.id) === 'running' ? 'Active world changed — restart the server to load it.' : 'Active world changed.'));
-  $$('[data-wdel]').forEach((b) => b.onclick = act(async () => { if (!confirm(`Delete world "${b.dataset.wdel}"? A copy is kept in Backups.`)) return; await api(`/api/i/${s.id}/worlds/delete`, { id: b.dataset.wdel }); re(); }));
-  $$('[data-wren]').forEach((b) => b.onclick = act(async () => { const n = prompt('New name for this world:'); if (!n) return; await api(`/api/i/${s.id}/worlds/rename`, { id: b.dataset.wren, name: n }); re(); }));
+  $$('[data-wdel]').forEach((b) => b.onclick = act(async () => { if (!await ask('Delete this world?\n\nA copy is kept in Backups.', { yes: 'Delete', danger: true })) return; await api(`/api/i/${s.id}/worlds/delete`, { id: b.dataset.wdel }); re(); }));
+  $$('[data-wren]').forEach((b) => b.onclick = act(async () => { const n = await ask('New name for this world', { input: '', yes: 'Rename' }); if (!n || !n.trim()) return; await api(`/api/i/${s.id}/worlds/rename`, { id: b.dataset.wren, name: n }); re(); }));
   $('#newW').onclick = () => {
     $('#dlgBody').innerHTML = `<div class="dlghead"><h2 style="margin:0">New world</h2><button class="btn sm" id="xw">✕</button></div>
       <div class="dlgbody"><div class="form">${(s.worldFields || []).map((f) => `<label>${esc(f.label)}${f.type === 'select'
@@ -869,7 +886,7 @@ async function tabWorlds(s, el) {
     $('#okw').onclick = act(async () => {
       const b = {}; $$('[data-wf]').forEach((i) => b[i.dataset.wf] = i.value.trim());
       const r = await api(`/api/i/${s.id}/worlds/create`, b); dlg.close(); re();
-      if (stateOf(s.id) === 'running' && confirm('New world is ready. Restart the server now to generate it?')) await api(`/api/i/${s.id}/restart`, {});
+      if (stateOf(s.id) === 'running' && await ask('Restart the server now?\n\nThe new world is made the next time the server starts. Anyone playing will be disconnected.', { yes: 'Restart' })) await api(`/api/i/${s.id}/restart`, {});
       return r;
     }, 'World created.');
   };
@@ -895,7 +912,7 @@ async function tabContent(s, el, sub) {
       const r = await api(`/api/i/${s.id}/content/blocked`, { action: 'find' }); await tabContent(s, el, sub); if (r.found.length) restartHint(s);
       return r.found.length ? `Added ${r.found.length}. ${r.left.length ? r.left.length + ' left.' : 'That was all of them.'}` : 'None of them are in your Downloads folder yet.';
     }, (m) => m);
-    $('#blkHide').onclick = act(async () => { if (!confirm("Skip these mods? The server may not start without them, and players may not be able to join.")) return; await api(`/api/i/${s.id}/content/blocked`, { action: 'dismiss' }); tabContent(s, el, sub); });
+    $('#blkHide').onclick = act(async () => { if (!await ask("Skip these mods?\n\nThe server may not start without them, and players may not be able to join.", { yes: 'Skip them' })) return; await api(`/api/i/${s.id}/content/blocked`, { action: 'dismiss' }); tabContent(s, el, sub); });
   }
   if ($('#packIn')) $('#packIn').onclick = () => openPackDialog(s.game, s);
   const box = $('#sub');
@@ -910,7 +927,7 @@ async function tabContent(s, el, sub) {
       : `<div class="card empty">Nothing installed yet. ${data.sources.length ? 'Pick a site above to browse and install in one click.' : ''}</div>`;
     if (data.untracked.length) box.innerHTML += `<h3 style="margin-top:20px">Also in the server folder (added by hand)</h3><div class="card" style="padding:4px 10px"><table>${data.untracked.map((u) => `<tr><td class="small">${esc(u)}</td></tr>`).join('')}</table></div>`;
     $$('[data-tog]').forEach((t) => t.onchange = act(async () => { await api(`/api/i/${s.id}/content/toggle`, { id: t.dataset.tog, enabled: t.checked }); tabContent(s, el, 'installed'); restartHint(s); }));
-    $$('[data-rm]').forEach((b) => b.onclick = act(async () => { if (!confirm('Remove this?')) return; await api(`/api/i/${s.id}/content/remove`, { id: b.dataset.rm }); tabContent(s, el, 'installed'); restartHint(s); }));
+    $$('[data-rm]').forEach((b) => b.onclick = act(async () => { if (!await ask('Remove this?', { yes: 'Remove', danger: true })) return; await api(`/api/i/${s.id}/content/remove`, { id: b.dataset.rm }); tabContent(s, el, 'installed'); restartHint(s); }));
     $$('[data-cfg]').forEach((b) => b.onclick = () => openConfig(s, data.items.find((x) => x.id === b.dataset.cfg)));
   } else if (sub.startsWith('src:')) {
     const src = data.sources.find((x) => 'src:' + x.id === sub);
@@ -994,7 +1011,7 @@ async function tabPlayers(s, el) {
     const live = stateOf(s.id) !== 'stopped';
     box.innerHTML = `<div class="card row between" style="margin-bottom:12px"><div><b>Edit players' stats</b><div class="muted small">${ed.enabled ? 'Restart the server to finish turning this on.' : 'Change health, stamina, attack, carry weight and work speed for one player. BSSU backs up the world and adds the UE4SS mod loader. Players install nothing.'}${live ? ' Restarting disconnects everyone for a moment.' : ''}</div></div><button class="btn primary" id="seOn">${live ? (ed.enabled ? 'Restart now' : 'Turn on & restart') : 'Turn on'}</button></div>`;
     $('#seOn').onclick = act(async () => {
-      if (live && !confirmPower(s, 'restart')) return 'Nothing was changed.';
+      if (live && !await confirmPower(s, 'restart')) return 'Nothing was changed.';
       if (!ed.enabled) await api(`/api/i/${s.id}/settings`, { 'tweak.playerEditor': true });
       if (live) await api(`/api/i/${s.id}/restart`, {});
       await drawEditorSwitch(); return live ? 'Restarting with stat editing on.' : 'On. It works the next time the server starts.';
@@ -1024,7 +1041,7 @@ async function tabPlayers(s, el) {
     $('#edSave').onclick = act(async () => {
       const values = {}; $$('[data-st]', tr).forEach((i) => { if (i.value !== String(now[i.dataset.st])) values[i.dataset.st] = i.value === '' ? '' : Number(i.value); });
       if (!Object.keys(values).length) return 'Nothing to change.';
-      if (total() > now.earned && total() > before() && !confirm(`${p.name} would have ${total()} stat points, but level ${now.level} normally gives ${now.earned}. That's ${total() - now.earned} more than they earned.\n\nGive them the extra points anyway?`)) return 'Not saved.';
+      if (total() > now.earned && total() > before() && !await ask(`Give ${p.name} extra points?\n\nThey would have ${total()} stat points, but level ${now.level} normally gives ${now.earned}. That's ${total() - now.earned} more than they earned.`, { yes: 'Give them' })) return 'Not saved.';
       Object.assign(now, await api(`/api/i/${s.id}/player-stats/set`, { ...who, values })); showTotal(); return 'Stats saved';
     }, (m) => m);
   };
@@ -1037,7 +1054,7 @@ async function tabPlayers(s, el) {
       ${ed && ed.on ? `<button class="btn sm" data-edit="${esc(p.id)}">Edit stats</button>` : ''} <button class="btn sm" data-kick="${esc(p.id)}">Kick</button> <button class="btn sm danger" data-ban="${esc(p.id)}">Ban</button></td></tr>`).join('') || '<tr><td class="muted" colspan="3">No one is online.</td></tr>';
     $$('[data-edit]').forEach((b) => b.onclick = act(() => editStats(ps.find((p) => p.id === b.dataset.edit), b)));
     $$('[data-kick]').forEach((b) => b.onclick = act(async () => { await api(`/api/i/${s.id}/kick`, { id: b.dataset.kick }); setTimeout(load, 1500); }, 'Kicked'));
-    $$('[data-ban]').forEach((b) => b.onclick = act(async () => { if (!confirm(`Ban ${b.dataset.ban}?`)) return; await api(`/api/i/${s.id}/ban`, { id: b.dataset.ban }); setTimeout(load, 1500); }, 'Banned'));
+    $$('[data-ban]').forEach((b) => b.onclick = act(async () => { if (!await ask(`Ban ${b.dataset.ban}?`, { yes: 'Ban', danger: true })) return; await api(`/api/i/${s.id}/ban`, { id: b.dataset.ban }); setTimeout(load, 1500); toast('Banned'); }));
     $$('[data-pa]').forEach((b) => b.onclick = act(() => api(`/api/i/${s.id}/command`, { command: b.dataset.pa }), 'Done'));
   };
   $('#pr').onclick = load;
@@ -1077,7 +1094,7 @@ async function tabBackups(s, el) {
     ${list.map((b) => `<tr><td>${esc(b.name)}</td><td>${fmtBytes(b.size)}</td><td style="text-align:right"><button class="btn sm" data-rs="${esc(b.name)}">Restore</button></td></tr>`).join('') || '<tr><td class="muted" colspan="3">No backups yet.</td></tr>'}
     </tbody></table></div>`;
   $('#bk').onclick = act(async () => { await api(`/api/i/${s.id}/backup`, {}); tabBackups(s, el); }, 'Backup created');
-  $$('[data-rs]').forEach((b) => b.onclick = act(async () => { if (!confirm('Replace the current world with this backup? (The current world is backed up first.)')) return; await api(`/api/i/${s.id}/backup/restore`, { name: b.dataset.rs }); tabBackups(s, el); }, 'Restored'));
+  $$('[data-rs]').forEach((b) => b.onclick = act(async () => { if (!await ask('Go back to this backup?\n\nIt replaces the current world. The current world is backed up first.', { yes: 'Restore' })) return; await api(`/api/i/${s.id}/backup/restore`, { name: b.dataset.rs }); tabBackups(s, el); toast('Restored'); }));
 }
 
 // ---- options
@@ -1111,7 +1128,7 @@ async function renderHubSettings() {
     <div class="card" style="margin-top:14px"><div class="row between"><h3>About</h3><button class="btn sm" id="updCheck">Check for updates</button></div><div class="muted small" style="line-height:1.7">
       Version: <span id="updVer">…</span><br>
       <label class="row" style="margin:4px 0"><input type="checkbox" class="toggle" id="updAsk" ${S.hub.updatePrompt === 'never' ? '' : 'checked'}> Ask me when there's an update</label>
-      Hub address: <code>http://localhost:${S.hub.port}</code> (only reachable from this PC)<br>Folder: <code>${esc(S.hub.root)}</code> · Servers in <code>servers\\</code>, backups in <code>backups\\</code><br>
+      Folder: <code>${esc(S.hub.root)}</code> · Servers in <code>servers\\</code>, backups in <code>backups\\</code><br>
       Startup options are in the Startup section above.<br>
       For how it all works, see <code>${esc(S.hub.root)}\\HANDOFF.md</code>.</div></div>`;
   drawNetwork($('#netCard'));
@@ -1257,7 +1274,7 @@ async function drawNetwork(box, welcome) {
         <details style="margin-top:10px"><summary class="muted small">Tunnel log</summary><pre class="mini-log">${esc(p.log.map((l) => l.line).join('\n'))}</pre></details>`;
       const b = (id, url, msg) => { const el = $(id, detail); if (el) el.onclick = act(async () => { await api(url, {}); draw(); }, msg); };
       b('#plSet', '/api/playit/setup'); b('#plStart', '/api/playit/start', 'Tunnel started'); b('#plStop', '/api/playit/stop', 'Tunnel stopped');
-      const r = $('#plReset', detail); if (r) r.onclick = act(async () => { if (!confirm('Remove the playit.gg agent from this PC? You can set it up again later.')) return; await api('/api/playit/reset', {}); draw(); });
+      const r = $('#plReset', detail); if (r) r.onclick = act(async () => { if (!await ask('Remove the playit.gg agent from this PC?\n\nYou can set it up again later.', { yes: 'Remove', danger: true })) return; await api('/api/playit/reset', {}); draw(); });
       if (p.status === 'claiming' && box.isConnected) setTimeout(draw, 3000);
     };
     draw();
