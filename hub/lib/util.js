@@ -69,9 +69,18 @@ function dirSize(d) {
   return s;
 }
 // Run a process to completion, streaming lines to onLine. Resolves with the exit code.
-function run(cmd, args, opts = {}, onLine = () => {}) {
+// Downloaders that are working on a server folder, so deleting that server can stop them.
+const jobs = new Set(); const cancelled = new Set();
+const worksOn = (j, dir) => j.owner === dir || j.args.includes(dir) || String(j.cwd || '').startsWith(dir);
+function cancelRuns(dir) {
+  cancelled.add(dir);
+  for (const j of jobs) if (worksOn(j, dir)) execFile('taskkill', ['/PID', String(j.p.pid), '/T', '/F'], { windowsHide: true }, () => {});
+  return () => cancelled.delete(dir);
+}
+function run(cmd, args, { owner, ...opts } = {}, onLine = () => {}) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { windowsHide: true, ...opts });
+    const job = { owner, args, cwd: opts.cwd }; if ([...cancelled].some((d) => worksOn(job, d))) throw new Error('This server was deleted.');
+    const p = job.p = spawn(cmd, args, { windowsHide: true, ...opts }); jobs.add(job); p.once('close', () => jobs.delete(job)); p.once('error', () => jobs.delete(job));
     const pipe = (s) => { let rest = ''; s.on('data', (d) => { const ls = (rest + d.toString()).split(/\r?\n|\r/); rest = ls.pop(); ls.forEach((l) => l.trim() && onLine(l)); }); };
     pipe(p.stdout); pipe(p.stderr);
     p.on('error', reject);
@@ -187,5 +196,32 @@ async function ensureDotnet(major, log = () => {}) {
   return { exe: path.join(local, 'dotnet.exe'), root: local };
 }
 
-module.exports = { ensureDotnet, ROOT, HUB, DATA, TOOLS, SERVERS, BACKUPS, TMP, STEAMCMD, UA, readJSON, writeJSON, safeName, sleep, tmpPath, fetchJSON, fetchText,
-  download, extract, walk, dirSize, run, ensureSteamCmd, steamcmd, ensureJava, javaMajorOf, readKV, writeKV };
+// Installs or updates a dedicated server from Steam, then clears Steam's leftover download files so nothing is stored twice.
+async function steamApp(app, dir, log, { branch, validate = true } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const args = ['+force_install_dir', dir, '+app_update', String(app), ...(branch ? ['-beta', branch] : []), ...(validate ? ['validate'] : [])];
+  let ok = false;
+  for (let i = 0; i < 3 && !ok; i++) {
+    if (i) log('Steam stopped before it was done. Trying again...');
+    let err = null;
+    try { await steamcmd(args, (l, k) => { if (/^Success! App/i.test(l.trim())) ok = true; log(l, k); }); } catch (e) { if (/disk space/i.test(e.message)) throw e; err = e; }
+    if (!ok && i === 2) throw err || new Error("Steam couldn't finish the download. Check your internet connection and try again.");
+  }
+  for (const d of ['downloading', 'temp']) fs.rmSync(path.join(dir, 'steamapps', d), { recursive: true, force: true });
+}
+// Newest release of a GitHub project: { tag, assets: [{ name, url }] }. Falls back to the release page when GitHub's hourly API limit is used up.
+async function githubLatest(repo) {
+  try {
+    const r = await fetchJSON(`https://api.github.com/repos/${repo}/releases/latest`);
+    return { tag: r.tag_name, assets: r.assets.map((a) => ({ name: a.name, url: a.browser_download_url })) };
+  } catch (e) {
+    const r = await fetch(`https://github.com/${repo}/releases/latest`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) });
+    const tag = (r.url.match(/\/releases\/tag\/([^?#]+)/) || [])[1]; if (!r.ok || !tag) throw new Error(`No download found for ${repo} (${e.message}).`);
+    const html = await fetchText(`https://github.com/${repo}/releases/expanded_assets/${tag}`);
+    const assets = [...new Set([...html.matchAll(/href="(\/[^"]+\/releases\/download\/[^"]+)"/g)].map((m) => m[1]))].map((p) => ({ name: decodeURIComponent(p.split('/').pop()), url: 'https://github.com' + p }));
+    return { tag: decodeURIComponent(tag), assets };
+  }
+}
+
+module.exports = { steamApp, githubLatest, ensureDotnet, ROOT, HUB, DATA, TOOLS, SERVERS, BACKUPS, TMP, STEAMCMD, UA, readJSON, writeJSON, safeName, sleep, tmpPath, fetchJSON, fetchText,
+  download, extract, walk, dirSize, run, cancelRuns, ensureSteamCmd, steamcmd, ensureJava, javaMajorOf, readKV, writeKV };

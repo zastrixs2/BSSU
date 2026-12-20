@@ -4,7 +4,9 @@
 
 # Brody's Server Setter Upper
 
-**Run Palworld, Minecraft and Terraria servers on your own PC, without touching a config file.**
+**Run game servers on your own PC, without touching a config file.**
+
+Palworld · Minecraft · Terraria · Counter-Strike 2 · Garry's Mod · Team Fortress 2 · Rust · Project Zomboid · Hytale
 
 [![Download BSSU for Windows](https://img.shields.io/badge/Download-BSSU%20for%20Windows-4fb3ff?style=for-the-badge)](https://github.com/zastrixs2/BSSU/releases/latest/download/BSSU-Setup.exe)
 
@@ -19,8 +21,9 @@
 
 | | |
 |---|---|
-| **Three games, one app** | Palworld, Minecraft (Vanilla, Paper, Purpur, Fabric, Forge, NeoForge) and Terraria (Vanilla, tModLoader, TShock). |
-| **One-click mods** | Install, turn off, configure and remove mods and plugins from Modrinth, CurseForge, Hangar, Spigot, Thunderstore and the Steam Workshop. |
+| **Nine games, one app** | See the table below. A game is only downloaded when you make a server for it. |
+| **Game modes ready to go** | Pick Prop Hunt, TTT, DarkRP, Dodgeball, Retakes, 1v1 Arenas and more from a list. BSSU gets the plugins and map. |
+| **One-click mods** | Search, filter, sort and install mods and plugins from Modrinth, CurseForge, Hangar, Spigot, Thunderstore, uMod, GitHub and the Steam Workshop. Turn them off, configure them or remove them later. |
 | **Modpacks** | Pick a Minecraft pack and version while creating the server. BSSU sets up the loader, Minecraft version and mods. |
 | **Easy joining** | Copy an invite with the right address. Works with port forwarding, playit.gg, No-IP or just your home network. |
 | **Live graphs** | CPU, RAM and players, plus server FPS on Palworld, for the last 10 minutes or hour. |
@@ -28,13 +31,33 @@
 | **Safe worlds** | Backups, world switching and one-click restore. |
 | **Your look** | Themes, colors, corner rounding and text size. |
 
+## Games
+
+| Game | Server types | Ready-made modes | Download size |
+|---|---|---|---|
+| **Palworld** | Official, with UE4SS and .pak mods | | 6 GB |
+| **Minecraft** | Vanilla, Paper, Purpur, Fabric, Forge, NeoForge | Modpacks | under 1 GB |
+| **Terraria** | Vanilla, tModLoader, TShock | | under 1 GB |
+| **Counter-Strike 2** | Standard, or modded with CounterStrikeSharp | Competitive, Casual, Wingman, Deathmatch, Arms Race, Retakes, 1v1 Arenas, GunGame, Practice, Surf, Bunnyhop | 70 GB |
+| **Garry's Mod** | Official, with Workshop addons | Sandbox, TTT, Prop Hunt, Murder, DarkRP, Deathrun, Zombie Survival, Guess Who, Hide and Seek | 7 GB |
+| **Team Fortress 2** | Standard, or modded with SourceMod | Every official mode, plus Dodgeball, Deathrun, Prop Hunt and Deathmatch | 15 GB |
+| **Rust** | Vanilla, Oxide, Carbon | Over 1,400 one-click plugins | 6 GB |
+| **Project Zomboid** | Build 42, with Workshop mods | The game's own difficulty presets | 6 GB |
+| **Hytale** (early access) | Official, with CurseForge mods | | 4 GB |
+
 ## Screenshots
 
-| Pick a modpack and version | Edit a player's stats |
+| Pick a game mode, BSSU sets it up | Find plugins with filters and sorting |
 |---|---|
-| ![New Minecraft server window with a modpack selected](images/modpack.jpg) | ![Palworld player stat editor](images/stats.jpg) |
+| ![New Team Fortress 2 server window with Dodgeball picked](images/modes.jpg) | ![Rust plugins from uMod with install buttons](images/plugins.jpg) |
 
-![Home page listing servers for all three games](images/home.jpg)
+| Change a plugin's settings in a form | Start from a modpack |
+|---|---|
+| ![Settings of a Rust plugin shown as a form](images/configure.jpg) | ![New Minecraft server window with the modpack list](images/modpack.jpg) |
+
+| Edit a player's stats in Palworld | Every server in one place |
+|---|---|
+| ![Palworld player stat editor](images/stats.jpg) | ![Home page listing the games and their servers](images/home.jpg) |
 
 <sub>Server names, addresses, players and graph numbers in these pictures are examples.</sub>
 
@@ -42,10 +65,10 @@
 
 1. [Download **BSSU-Setup.exe**](https://github.com/zastrixs2/BSSU/releases/latest/download/BSSU-Setup.exe) and open it.
 2. Windows may say it doesn't recognize the app, because BSSU doesn't have a paid Windows publisher certificate. If you downloaded it from this page, click **More info**, then **Run anyway**.
-3. Choose a folder and how your friends will connect.
+3. Choose a folder, the game you want to host first, and how your friends will connect.
 4. Open BSSU, pick a game and click **New server**.
 
-You need Windows 10 or 11 (64-bit). It doesn't need admin rights, except if you let it add a Windows Firewall rule. Anything a game needs, such as Java or SteamCMD, is downloaded for you.
+You need Windows 10 or 11 (64-bit). It doesn't need admin rights, except if you let it add a Windows Firewall rule. Nothing is downloaded until you create a server, and then only what that server needs.
 
 ## Updates
 
@@ -57,7 +80,9 @@ Already have a copy from before updates were built in? Run the installer above o
 
 - **CurseForge** needs your own free API key from [console.curseforge.com](https://console.curseforge.com/). Paste it in **Hub settings**. Modrinth works without one.
 - **Minecraft** asks you to agree to Mojang's EULA before a server can start.
-- **RAM:** Palworld servers do best with 16 GB, and Minecraft usually needs 4 to 8 GB.
+- **Counter-Strike 2** needs a free Steam server token before friends can join over the internet. Make one at [steamcommunity.com/dev/managegameservers](https://steamcommunity.com/dev/managegameservers) and paste it in the server's settings.
+- **Hytale** needs your own Hytale account. BSSU shows the official sign-in link when you make a server. This part is new and hasn't been tested with a real account yet.
+- **RAM:** Palworld servers do best with 16 GB, Rust with 8 to 12 GB, and Minecraft and Project Zomboid usually need 4 to 8 GB.
 - **Privacy:** the control panel only opens on your own PC. BSSU has no account. It goes online to download games and mods, look up your public IP and check for updates.
 
 ## Help
@@ -66,4 +91,4 @@ Found a bug or have an idea? [Open an issue](https://github.com/zastrixs2/BSSU/i
 
 The [user guide](../README.md) covers every page, and [HANDOFF.md](../HANDOFF.md) explains the code.
 
-<sub>BSSU is a fan-made tool. It isn't affiliated with Pocketpair, Mojang, Microsoft, Re-Logic, CurseForge or Modrinth.</sub>
+<sub>BSSU is a fan-made tool. It isn't affiliated with Pocketpair, Mojang, Microsoft, Re-Logic, Valve, Facepunch Studios, The Indie Stone, Hypixel Studios, CurseForge or Modrinth.</sub>

@@ -122,13 +122,37 @@ const LABELS = { motd: 'Server message (MOTD)', 'max-players': 'Max players', 'o
 // ---------------------------------------------------------------- content sources
 const LOADER = { fabric: 'fabric', forge: 'forge', neoforge: 'neoforge', paper: 'paper', purpur: 'purpur' };
 const CF_LOADER = { forge: 1, fabric: 4, neoforge: 6 };
-async function modrinthSearch(inst, q) {
-  const mod = MODDED.has(inst.flavor);
+// Sort and filter choices for each site. Every search gets o = { page, sort, filter } and answers { items, page, pages, total }.
+const PER = 30;
+const opt = (list) => list.map((x) => (Array.isArray(x) ? { id: String(x[0]), name: x[1] } : { id: x, name: x[0].toUpperCase() + x.slice(1).replace(/-/g, ' ') }));
+const paged = (items, o, total, cap = Infinity) => ({ items, page: o.page || 1, total, pages: Math.max(1, Math.ceil(Math.min(total, cap) / PER)) });
+const MR_SORTS = opt([['downloads', 'Most downloads'], ['relevance', 'Best match'], ['follows', 'Most followed'], ['newest', 'Newest'], ['updated', 'Recently updated']]);
+const MR_MODS = opt(['adventure', 'cursed', 'decoration', 'economy', 'equipment', 'food', 'game-mechanics', 'library', 'magic', 'management', 'minigame', 'mobs', 'optimization', 'social', 'storage', 'technology', 'transportation', 'utility', 'worldgen']);
+const MR_PACKS = opt(['adventure', 'challenging', 'combat', 'kitchen-sink', 'lightweight', 'magic', 'multiplayer', 'optimization', 'quests', 'technology']);
+const PACK_LOADER = opt([['fabric', 'Fabric'], ['forge', 'Forge'], ['neoforge', 'NeoForge']]);
+const CF_SORTS = opt([[2, 'Most popular'], [6, 'Most downloads'], [1, 'Featured'], [3, 'Recently updated'], [11, 'Newest'], [4, 'Name']]);
+const HANGAR_SORTS = opt([['-downloads', 'Most downloads'], ['-recent_downloads', 'Popular lately'], ['-stars', 'Most liked'], ['-newest', 'Newest'], ['-updated', 'Recently updated']]);
+const HANGAR_CATS = opt([['admin_tools', 'Admin tools'], ['chat', 'Chat'], ['dev_tools', 'Developer tools'], ['economy', 'Economy'], ['gameplay', 'Gameplay'], ['games', 'Games'], ['protection', 'Protection'], ['role_playing', 'Role playing'], ['world_management', 'World management'], ['misc', 'Misc']]);
+const SPIGET_SORTS = opt([['-downloads', 'Most downloads'], ['-rating.average', 'Best rated'], ['-releaseDate', 'Newest'], ['-updateDate', 'Recently updated']]);
+const SPIGET_CATS = opt([[14, 'Chat'], [15, 'Tools and utilities'], [16, 'Misc'], [17, 'Fun'], [18, 'World management'], [22, 'Mechanics'], [23, 'Economy'], [24, 'Game mode'], [26, 'Libraries']]);
+const sortOf = (list, o, q) => (list.some((s) => s.id === o.sort) ? o.sort : q && list === MR_SORTS ? 'relevance' : list[0].id);
+// Minecraft versions for the modpack filter, newest first.
+let mcList = { at: 0, list: [] };
+async function mcVersions() {
+  if (Date.now() - mcList.at > 6 * 3600e3) { const v = await U.fetchJSON('https://api.modrinth.com/v2/tag/game_version'); mcList = { at: Date.now(), list: v.filter((x) => x.version_type === 'release').map((x) => x.version) }; }
+  return mcList.list;
+}
+async function modrinthFind(facets, q, o, card) {
+  const r = await U.fetchJSON(`https://api.modrinth.com/v2/search?limit=${PER}&offset=${((o.page || 1) - 1) * PER}&index=${sortOf(MR_SORTS, o, q)}&query=${encodeURIComponent(q || '')}&facets=${encodeURIComponent(JSON.stringify(facets))}`);
+  return paged(r.hits.map(card), o, r.total_hits, 10000);
+}
+async function modrinthSearch(inst, q, o) {
+  const mod = MODDED.has(inst.flavor); const cat = (o.filter || {}).category;
   const cats = mod ? [`categories:${LOADER[inst.flavor]}`] : ['categories:paper', 'categories:spigot', 'categories:bukkit', 'categories:purpur'];
   const facets = [[`project_type:${mod ? 'mod' : 'plugin'}`], cats, [`versions:${inst.version}`]];
   if (mod) facets.push(['server_side:required', 'server_side:optional']);
-  const r = await U.fetchJSON(`https://api.modrinth.com/v2/search?limit=40&index=${q ? 'relevance' : 'downloads'}&query=${encodeURIComponent(q || '')}&facets=${encodeURIComponent(JSON.stringify(facets))}`);
-  return r.hits.map((h) => ({ id: h.project_id, name: h.title, author: h.author, description: h.description, icon: h.icon_url, downloads: h.downloads, url: `https://modrinth.com/${h.project_type}/${h.slug}` }));
+  if (MR_MODS.some((c) => c.id === cat)) facets.push([`categories:${cat}`]);
+  return modrinthFind(facets, q, o, (h) => ({ id: h.project_id, name: h.title, author: h.author, description: h.description, icon: h.icon_url, downloads: h.downloads, url: `https://modrinth.com/${h.project_type}/${h.slug}` }));
 }
 async function modrinthInstall(inst, projectId, ctx, seen = new Set()) {
   if (seen.has(projectId)) return null; seen.add(projectId);
@@ -146,12 +170,12 @@ async function modrinthInstall(inst, projectId, ctx, seen = new Set()) {
   return item;
 }
 // ---- CurseForge (official API, the user's own key)
-async function cfApi(p, key, body) {
+async function cfApi(p, key, body, full) {
   if (!key) throw new Error('CurseForge needs your free API key. Add it in Hub settings.');
   const r = await fetch(`https://api.curseforge.com/v1${p}`, { method: body ? 'POST' : 'GET', headers: { 'x-api-key': key, Accept: 'application/json', 'User-Agent': U.UA, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000) });
   if (r.status === 401 || r.status === 403) throw new Error("CurseForge didn't accept the API key. Check it in Hub settings.");
   if (!r.ok) throw new Error(`CurseForge: ${r.status} ${r.statusText}`);
-  return (await r.json()).data;
+  const j = await r.json(); return full ? j : j.data;
 }
 // Some authors turn off downloads outside CurseForge (downloadUrl is null). Respect that: list the file so the user can get it from
 // its CurseForge page, then pick it up from their Downloads folder.
@@ -187,11 +211,21 @@ function findBlocked(inst, ctx, from = downloadsDir()) {
   }
   return { found, left: blockedList(inst) };
 }
-async function cfSearch(inst, q, key) {
+// CurseForge's own category list for mods (6), Bukkit plugins (5) or modpacks (4471). Kept for a day.
+const cfCats = {};
+async function cfCategories(classId, key, gameId = 432) {
+  if (!cfCats[classId] || Date.now() - cfCats[classId].at > 864e5) { const l = await cfApi(`/categories?gameId=${gameId}&classId=${classId}`, key); cfCats[classId] = { at: Date.now(), list: l.filter((c) => !c.isClass).map((c) => ({ id: String(c.id), name: c.name })).sort((a, b) => a.name.localeCompare(b.name)) }; }
+  return cfCats[classId].list;
+}
+async function cfFind(params, key, q, o) {
+  const p = new URLSearchParams({ gameId: 432, searchFilter: q || '', sortField: sortOf(CF_SORTS, o), sortOrder: o.sort === '4' ? 'asc' : 'desc', pageSize: PER, index: ((o.page || 1) - 1) * PER, ...params });
+  if (/^\d+$/.test((o.filter || {}).category || '')) p.set('categoryId', o.filter.category);
+  const r = await cfApi(`/mods/search?${p}`, key, undefined, true);
+  return paged(r.data.map((m) => ({ id: String(m.id), name: m.name, author: ((m.authors || [])[0] || {}).name, description: m.summary, icon: m.logo && m.logo.thumbnailUrl, downloads: m.downloadCount, url: m.links.websiteUrl })), o, (r.pagination || {}).totalCount || r.data.length, 10000);
+}
+function cfSearch(inst, q, key, o) {
   const mod = MODDED.has(inst.flavor);
-  const params = new URLSearchParams({ gameId: 432, classId: mod ? 6 : 5, gameVersion: inst.version, searchFilter: q || '', sortField: q ? 1 : 2, sortOrder: 'desc', pageSize: 40 });
-  if (mod) params.set('modLoaderType', CF_LOADER[inst.flavor]);
-  return (await cfApi(`/mods/search?${params}`, key)).map((m) => ({ id: String(m.id), name: m.name, author: (m.authors[0] || {}).name, description: m.summary, icon: m.logo && m.logo.thumbnailUrl, downloads: m.downloadCount, url: m.links.websiteUrl }));
+  return cfFind({ classId: mod ? 6 : 5, gameVersion: inst.version, ...(mod ? { modLoaderType: CF_LOADER[inst.flavor] } : {}) }, key, q, o);
 }
 async function cfInstall(inst, modId, ctx, key, seen = new Set()) {
   if (seen.has(modId)) return null; seen.add(modId);
@@ -209,9 +243,11 @@ async function cfInstall(inst, modId, ctx, key, seen = new Set()) {
   }
   return item;
 }
-async function hangarSearch(inst, q) {
-  const r = await U.fetchJSON(`https://hangar.papermc.io/api/v1/projects?limit=40&platform=PAPER${q ? `&q=${encodeURIComponent(q)}` : '&sort=-downloads'}`);
-  return r.result.map((p) => ({ id: `${p.namespace.owner}/${p.namespace.slug}`, name: p.name, author: p.namespace.owner, description: p.description, icon: p.avatarUrl, downloads: p.stats.downloads, url: `https://hangar.papermc.io/${p.namespace.owner}/${p.namespace.slug}` }));
+async function hangarSearch(inst, q, o) {
+  const p = new URLSearchParams({ limit: 25, offset: ((o.page || 1) - 1) * 25, platform: 'PAPER', sort: sortOf(HANGAR_SORTS, o) }); if (q) p.set('query', q);
+  if (HANGAR_CATS.some((c) => c.id === (o.filter || {}).category)) p.set('category', o.filter.category);
+  const r = await U.fetchJSON(`https://hangar.papermc.io/api/v1/projects?${p}`);
+  return { items: r.result.map((p) => ({ id: `${p.namespace.owner}/${p.namespace.slug}`, name: p.name, author: p.namespace.owner, description: p.description, icon: p.avatarUrl, downloads: p.stats.downloads, url: `https://hangar.papermc.io/${p.namespace.owner}/${p.namespace.slug}` })), page: o.page || 1, total: r.pagination.count, pages: Math.max(1, Math.ceil(r.pagination.count / 25)) };
 }
 async function hangarInstall(inst, id, ctx) {
   const slug = id.split('/').pop();
@@ -223,12 +259,15 @@ async function hangarInstall(inst, id, ctx) {
   const p = await U.fetchJSON(`https://hangar.papermc.io/api/v1/projects/${encodeURIComponent(slug)}`);
   return saveJar(inst, { id: `hangar-${slug.toLowerCase()}`, name: p.name, source: 'hangar', version: v.name, icon: p.avatarUrl, url: `https://hangar.papermc.io/${id}`, description: p.description }, d.downloadUrl, d.fileInfo.name, ctx);
 }
-async function spigetSearch(inst, q) {
-  const fields = 'id,name,tag,icon,downloads,external,premium,testedVersions,author';
-  const url = q ? `https://api.spiget.org/v2/search/resources/${encodeURIComponent(q)}?size=40&sort=-downloads&fields=${fields}` : `https://api.spiget.org/v2/resources/free?size=40&sort=-downloads&fields=${fields}`;
-  const r = await U.fetchJSON(url);
-  return r.filter((x) => !x.premium).map((x) => ({ id: String(x.id), name: x.name, description: x.tag, downloads: x.downloads,
+async function spigetSearch(inst, q, o) {
+  const fields = 'id,name,tag,icon,downloads,external,premium,testedVersions,author'; const cat = SPIGET_CATS.find((c) => c.id === (o.filter || {}).category);
+  const base = q ? `search/resources/${encodeURIComponent(q)}` : cat ? `categories/${cat.id}/resources` : 'resources/free';
+  const r = await fetch(`https://api.spiget.org/v2/${base}?size=${PER}&page=${o.page || 1}&sort=${sortOf(SPIGET_SORTS, o)}&fields=${fields}`, { headers: { 'User-Agent': U.UA }, signal: AbortSignal.timeout(30000) });
+  if (r.status === 404) return paged([], o, 0); if (!r.ok) throw new Error(`SpigotMC: ${r.status} ${r.statusText}`);
+  const pages = Math.max(1, Number(r.headers.get('x-page-count')) || 1);
+  const items = (await r.json()).filter((x) => !x.premium).map((x) => ({ id: String(x.id), name: x.name, description: x.tag, downloads: x.downloads,
     icon: x.icon && x.icon.data ? `data:image/png;base64,${x.icon.data}` : '', url: `https://www.spigotmc.org/resources/${x.id}/`, note: x.external ? 'External download — may not install' : '' }));
+  return { items, page: o.page || 1, pages, total: null };
 }
 async function spigetInstall(inst, id, ctx) {
   const r = await U.fetchJSON(`https://api.spiget.org/v2/resources/${id}`);
@@ -342,17 +381,24 @@ async function applyPack(inst, file, info, ctx, hub) {
     return { installed: ok, failed, blocked };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
-async function packSearch(source, q, hub) {
+async function packSearch(source, q, hub, o = {}) {
+  const F = o.filter || {}; const loader = PACK_LOADER.some((l) => l.id === F.loader) ? F.loader : null; const ver = /^[\w.]+$/.test(F.version || '') ? F.version : null;
   if (source === 'modrinth') {
-    const facets = [['project_type:modpack'], ['categories:fabric', 'categories:forge', 'categories:neoforge']];
-    const r = await U.fetchJSON(`https://api.modrinth.com/v2/search?limit=30&index=${q ? 'relevance' : 'downloads'}&query=${encodeURIComponent(q || '')}&facets=${encodeURIComponent(JSON.stringify(facets))}`);
-    return r.hits.map((h) => ({ id: h.project_id, name: h.title, author: h.author, description: h.description, icon: h.icon_url, downloads: h.downloads, url: `https://modrinth.com/modpack/${h.slug}`, note: (h.versions || []).slice(-1)[0] }));
+    const facets = [['project_type:modpack'], loader ? [`categories:${loader}`] : ['categories:fabric', 'categories:forge', 'categories:neoforge']];
+    if (ver) facets.push([`versions:${ver}`]); if (MR_PACKS.some((c) => c.id === F.category)) facets.push([`categories:${F.category}`]);
+    return modrinthFind(facets, q, o, (h) => ({ id: h.project_id, name: h.title, author: h.author, description: h.description, icon: h.icon_url, downloads: h.downloads, url: `https://modrinth.com/modpack/${h.slug}`, note: `Minecraft ${(h.versions || []).slice(-1)[0] || ''}` }));
   }
   if (source === 'curseforge') {
     if (!hub.curseforgeKey) throw new Error('Add your CurseForge API key in Hub settings to browse CurseForge modpacks.');
-    return (await cfApi(`/mods/search?gameId=432&classId=4471&sortField=${q ? 1 : 2}&sortOrder=desc&pageSize=30&searchFilter=${encodeURIComponent(q || '')}`, hub.curseforgeKey)).map((m) => ({ id: String(m.id), name: m.name, author: (m.authors[0] || {}).name, description: m.summary, icon: m.logo && m.logo.thumbnailUrl, downloads: m.downloadCount, url: m.links.websiteUrl }));
+    return cfFind({ classId: 4471, ...(ver ? { gameVersion: ver } : {}), ...(loader ? { modLoaderType: CF_LOADER[loader] } : {}) }, hub.curseforgeKey, q, o);
   }
   return [];
+}
+async function packSources(hub) {
+  const list = await mcVersions().catch(() => []); const version = { id: 'version', name: 'Minecraft version', options: opt(list.map((v) => [v, v])) }; const loader = { id: 'loader', name: 'Loader', options: PACK_LOADER };
+  const cats = hub.curseforgeKey ? await cfCategories(4471, hub.curseforgeKey).catch(() => []) : [];
+  return [{ id: 'modrinth', name: 'Modrinth', kind: 'search', sorts: MR_SORTS, filters: [version, loader, { id: 'category', name: 'Category', options: MR_PACKS }] },
+    { id: 'curseforge', name: 'CurseForge', kind: 'search', needsKey: !hub.curseforgeKey, sorts: CF_SORTS, filters: [version, loader, ...(cats.length ? [{ id: 'category', name: 'Category', options: cats }] : [])] }];
 }
 // Every version of a pack this hub can run, newest first: { id, name, mc, loader, type, date }
 const PACK_LOADERS = ['fabric', 'forge', 'neoforge'];
@@ -503,9 +549,9 @@ module.exports = {
   modpack: {
     accept: '.mrpack,.zip',
     formats: 'Modrinth modpacks (.mrpack) or CurseForge modpacks (.zip with manifest.json). A new server gets the pack\'s exact loader and Minecraft version.',
-    sources: [{ id: 'modrinth', name: 'Modrinth modpacks', kind: 'search' }, { id: 'curseforge', name: 'CurseForge modpacks', kind: 'search' }],
+    sources: packSources,
     createsServer: true,
-    search: (source, q, hub) => packSearch(source, q, hub),
+    search: (source, q, hub, o) => packSearch(source, q, hub, o),
     versions: (source, ref, hub) => packVersions(source, ref, hub),
     fetch: (source, ref, hub, ctx, version) => packFetch(source, ref, hub, ctx, version),
     read: (file, filename, hub) => readPack(file, filename, hub),
@@ -515,22 +561,23 @@ module.exports = {
 
   content: {
     label: (inst) => (MODDED.has(inst.flavor) ? 'Mods' : PLUGIN.has(inst.flavor) ? 'Plugins' : 'Mods & plugins'),
-    sources(inst, hub) {
+    async sources(inst, hub) {
       if (!contentDir(inst)) return [];
-      const s = [{ id: 'modrinth', name: 'Modrinth', description: `${MODDED.has(inst.flavor) ? 'Mods' : 'Plugins'} for ${inst.flavor} ${inst.version}, with dependencies.` },
-        { id: 'curseforge', name: 'CurseForge', description: MODDED.has(inst.flavor) ? 'Mods (needs a free API key in Hub settings).' : 'Bukkit plugins (dev.bukkit.org; needs a free API key in Hub settings).', needsKey: !hub.curseforgeKey }];
-      if (PLUGIN.has(inst.flavor)) s.push({ id: 'hangar', name: 'Hangar', description: 'PaperMC\'s official plugin site.' }, { id: 'spigot', name: 'SpigotMC', description: 'Spigot/Bukkit plugins (free, direct downloads only).' });
+      const cats = hub.curseforgeKey ? await cfCategories(MODDED.has(inst.flavor) ? 6 : 5, hub.curseforgeKey).catch(() => []) : []; const by = (options) => [{ id: 'category', name: 'Category', options }];
+      const s = [{ id: 'modrinth', name: 'Modrinth', description: `${MODDED.has(inst.flavor) ? 'Mods' : 'Plugins'} for ${inst.flavor} ${inst.version}, with dependencies.`, sorts: MR_SORTS, filters: by(MR_MODS) },
+        { id: 'curseforge', name: 'CurseForge', description: MODDED.has(inst.flavor) ? 'Mods (needs a free API key in Hub settings).' : 'Bukkit plugins (dev.bukkit.org; needs a free API key in Hub settings).', needsKey: !hub.curseforgeKey, sorts: CF_SORTS, filters: cats.length ? by(cats) : [] }];
+      if (PLUGIN.has(inst.flavor)) s.push({ id: 'hangar', name: 'Hangar', description: 'PaperMC\'s official plugin site.', sorts: HANGAR_SORTS, filters: by(HANGAR_CATS) }, { id: 'spigot', name: 'SpigotMC', description: 'Spigot/Bukkit plugins (free, direct downloads only).', sorts: SPIGET_SORTS, filters: by(SPIGET_CATS).map((f) => ({ ...f, notWithSearch: true })) });
       return s;
     },
     banner(inst) { return contentDir(inst) ? null : 'This is a Vanilla server, which cannot run mods or plugins. Create a Paper/Purpur server for plugins, or Fabric/Forge/NeoForge for mods.'; },
     blocked: (inst) => blockedList(inst),
     findBlocked: (inst, ctx, from) => findBlocked(inst, ctx, from),
     dismissBlocked: (inst) => fs.rmSync(blockedFile(inst), { force: true }),
-    async search(inst, source, q, hub) {
-      if (source === 'modrinth') return modrinthSearch(inst, q);
-      if (source === 'curseforge') { if (!hub.curseforgeKey) throw new Error('Add your CurseForge API key in Hub settings (free from console.curseforge.com).'); return cfSearch(inst, q, hub.curseforgeKey); }
-      if (source === 'hangar') return hangarSearch(inst, q);
-      if (source === 'spigot') return spigetSearch(inst, q);
+    async search(inst, source, q, hub, o = {}) {
+      if (source === 'modrinth') return modrinthSearch(inst, q, o);
+      if (source === 'curseforge') { if (!hub.curseforgeKey) throw new Error('Add your CurseForge API key in Hub settings (free from console.curseforge.com).'); return cfSearch(inst, q, hub.curseforgeKey, o); }
+      if (source === 'hangar') return hangarSearch(inst, q, o);
+      if (source === 'spigot') return spigetSearch(inst, q, o);
       return [];
     },
     async install(inst, source, item, ctx, hub) {
@@ -566,3 +613,4 @@ module.exports = {
     },
   },
 };
+module.exports.curseforge = { api: cfApi, find: cfFind, sorts: CF_SORTS };   // also used by Hytale

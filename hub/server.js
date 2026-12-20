@@ -1,4 +1,4 @@
-// Brody's Server Setter Upper (BSSU) — one local web panel (http://localhost:8765) for Palworld, Minecraft and Terraria servers.
+// Brody's Server Setter Upper (BSSU) — one local web panel (http://localhost:8765) for game servers (one file per game in games/).
 // Zero dependencies: Node.js built-ins only. See ..\HANDOFF.md for how everything fits together.
 'use strict';
 const http = require('http');
@@ -9,7 +9,8 @@ const { spawn, execFile } = require('child_process');
 const U = require('./lib/util');
 const C = require('./lib/content');
 
-const GAMES = { palworld: require('./games/palworld'), minecraft: require('./games/minecraft'), terraria: require('./games/terraria') };
+const GAMES = { palworld: require('./games/palworld'), minecraft: require('./games/minecraft'), terraria: require('./games/terraria'),
+  cs2: require('./games/cs2'), gmod: require('./games/gmod'), tf2: require('./games/tf2'), rust: require('./games/rust'), zomboid: require('./games/zomboid'), hytale: require('./games/hytale') };
 const HUB_FILE = path.join(U.DATA, 'hub.json');
 const INST_FILE = path.join(U.DATA, 'instances.json');
 const LOG_FILE = path.join(U.DATA, 'hub.log');
@@ -64,6 +65,8 @@ function ctxFor(inst) {
     backup: () => backup(inst, 'auto'),
     send: (line) => { if (!r.proc) throw new Error('Server is not running.'); r.proc.stdin.write(line + '\n', gameOf(inst).stdinEncoding || 'utf8'); },
     cache: r.cache,
+    get running() { return r.state === 'running'; },
+    get stopping() { return r.state === 'stopped'; },
     // Send a console command and collect output lines until one matches `until` (or timeout).
     capture: (cmd, until, timeout = 3000) => new Promise((resolve) => {
       if (!r.proc) return resolve([]);
@@ -83,14 +86,39 @@ const pidFile = (inst) => path.join(U.DATA, 'instances', inst.id, 'pid.json');
 function killLeftover(inst) {
   return new Promise((resolve) => {
     const old = U.readJSON(pidFile(inst), null);
-    const exeNames = inst.game === 'palworld' ? "'PalServer-Win64-Shipping-Cmd'" : "'__none__'";
-    const ps = `$d='${inst.dir.replace(/'/g, "''")}'; $ids=@(); ${old ? `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${Number(old.pid)}" -EA SilentlyContinue; if($p -and (($p.ExecutablePath -like "$d*") -or ($p.CommandLine -like "*$d*"))){ $ids+=$p.ProcessId };` : ''} Get-Process -Name ${exeNames} -EA SilentlyContinue | ? { $_.Path -like "$d*" } | % { $ids+=$_.Id }; $ids | select -Unique | % { Stop-Process -Id $_ -Force -EA SilentlyContinue; $_ }`;
+    const exeNames = inst.game === 'palworld' ? "'PalServer-Win64-Shipping-Cmd'" : gameOf(inst).ownsExe ? "'*'" : "'__none__'";
+    const ps = `$d='${inst.dir.replace(/'/g, "''")}'; $ids=@(); ${old ? `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${Number(old.pid)}" -EA SilentlyContinue; if($p -and (($p.ExecutablePath -like "$d\*") -or ($p.CommandLine -like "*$d\*"))){ $ids+=$p.ProcessId };` : ''} Get-Process -Name ${exeNames} -EA SilentlyContinue | ? { $_.Path -like "$d\*" } | % { $ids+=$_.Id }; $ids | select -Unique | % { Stop-Process -Id $_ -Force -EA SilentlyContinue; $_ }`;
     execFile('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true }, (e, out) => {
       const killed = String(out || '').trim();
       if (killed) log(inst.id, `Stopped a leftover server process (${killed.split(/\s+/).join(', ')}).`, 'panel');
       resolve();
     });
   });
+}
+// ---- helpers for servers that need a console window of their own (see lib/source.js)
+// Passwords and tokens never show up in the console or in hub.log.
+const hide = (line, words) => (words || []).reduce((l, w) => l.split(w).join('•••'), line);
+function cmdQuote(a) { a = String(a); if (/["%\r\n]/.test(a)) throw new Error(`This can't be used when starting the server: ${a}`); return /^[\w.:\\/+=,-]+$/.test(a) ? a : `"${a}"`; }
+// The server is a child of the cmd.exe that gives it its console; stats and clean-up need the server's own process.
+async function realPid(proc, exe) {
+  const name = path.basename(exe).replace(/'/g, "''");
+  for (let i = 0; i < 10 && proc.exitCode === null; i++) {
+    const out = await new Promise((res) => execFile('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${proc.pid}" | ? Name -eq '${name}').ProcessId`], { windowsHide: true }, (e, o) => res(String(o || ''))));
+    const pid = parseInt(out, 10); if (pid) return pid; await U.sleep(1000);
+  }
+  return 0;
+}
+// Reads new lines from a log file as they're written. Returns a function that reads what's left and stops.
+function followFile(file, onLine) {
+  let at = 0, rest = Buffer.alloc(0);
+  const read = () => {
+    let fd; try { fd = fs.openSync(file, 'r'); } catch { return; }
+    try {
+      const size = fs.fstatSync(fd).size; if (size < at) { at = 0; rest = Buffer.alloc(0); }
+      while (at < size) { const b = Buffer.alloc(Math.min(1 << 20, size - at)); const n = fs.readSync(fd, b, 0, b.length, at); if (!n) break; at += n; rest = Buffer.concat([rest, b.subarray(0, n)]); let i; while ((i = rest.indexOf(10)) >= 0) { onLine(rest.toString('utf8', 0, i).replace(/\r$/, '')); rest = rest.subarray(i + 1); } }
+    } catch {} finally { fs.closeSync(fd); }
+  };
+  const t = setInterval(read, 400); return () => { clearInterval(t); read(); if (rest.length) onLine(rest.toString('utf8')); };
 }
 async function startInst(inst) {
   const r = rt(inst.id);
@@ -100,20 +128,35 @@ async function startInst(inst) {
   if (inst.backupOnStart) { try { backup(inst, 'auto'); } catch (e) { log(inst.id, `Backup skipped: ${e.message}`, 'panel'); } }
   const ctx = ctxFor(inst);
   await killLeftover(inst);
-  const L = await g.launch(inst, ctx);
+  // Steam games: players update automatically and can't join an older server, so get the newest version first (Options can turn this off).
+  if (g.update && inst.updateOnStart) {
+    r.wantStop = false; setState(inst, 'installing');
+    try { log(inst.id, 'Checking Steam for an update...', 'panel'); await g.update(inst, ctx); } catch (e) { log(inst.id, `Couldn't check for an update (${e.message}). Starting the version you have.`, 'err'); } finally { setState(inst, 'stopped'); }
+  }
+  r.wantStop = false;
+  setState(inst, 'starting');   // getting plugins or maps ready can take a while
+  let L; try { L = await g.launch(inst, ctx); } catch (e) { setState(inst, 'stopped'); throw e; }
+  if (r.wantStop) { setState(inst, 'stopped'); return; }
   saveInstances();
-  log(inst.id, `Starting: ${path.basename(L.cmd)} ${L.args.join(' ')}`, 'panel');
+  log(inst.id, `Starting: ${path.basename(L.cmd)} ${hide(L.args.join(' '), L.hide)}`, 'panel');
   r.wantStop = false; r.needsRestart = false; r.cache = {}; r.lastCpu = null;
   setState(inst, 'starting');
   r.startedAt = Date.now();
-  const proc = spawn(L.cmd, L.args, { cwd: L.cwd, env: { ...process.env, ...(L.env || {}) }, windowsHide: true });
-  r.proc = proc;
+  const opt = { cwd: L.cwd, env: { ...process.env, ...(L.env || {}) }, windowsHide: true };
+  const proc = L.console ? spawn('cmd.exe', ['/d', '/s', '/c', `"${[L.cmd, ...L.args].map(cmdQuote).join(' ')} < CON"`], { ...opt, windowsVerbatimArguments: true }) : spawn(L.cmd, L.args, opt);
+  r.proc = proc; r.pid = proc.pid;
   if (proc.pid) U.writeJSON(pidFile(inst), { pid: proc.pid, at: Date.now() });
+  if (L.console) realPid(proc, L.cmd).then((pid) => { if (pid && r.proc === proc) { r.pid = pid; r.lastCpu = null; U.writeJSON(pidFile(inst), { pid, at: Date.now() }); } });
+  const onLine = (l, kind) => {
+    if (L.skip && L.skip(l)) return; if (L.clean) l = L.clean(l);
+    if (g.exitLine && r.wantStop && g.exitLine.test(l)) setTimeout(() => { if (proc.exitCode === null && r.proc === proc) proc.kill(); }, 5000);   // saved, but the program hangs
+    log(inst.id, hide(l, L.hide), kind); if (r.state === 'starting' && g.ready && g.ready.test(l)) setState(inst, 'running'); };
+  const follow = L.tail && followFile(L.tail, (l) => onLine(l, 'out'));
   const pipe = (s, kind) => {
     let rest = '';
     s.on('data', (d) => {
       const lines = (rest + d.toString('utf8')).split(/\r?\n/); rest = lines.pop();
-      for (const l of lines) { log(inst.id, l, kind); if (r.state === 'starting' && g.ready && g.ready.test(l)) setState(inst, 'running'); }
+      for (const l of lines) onLine(l, kind);
     });
   };
   pipe(proc.stdout, 'out'); pipe(proc.stderr, 'err');
@@ -124,7 +167,8 @@ async function startInst(inst) {
   }, 3000);
   proc.on('exit', (code) => {
     if (probe) clearInterval(probe);
-    if (r.proc === proc) r.proc = null;
+    if (follow) follow();
+    if (r.proc === proc) { r.proc = null; r.pid = null; }
     log(inst.id, `Server exited (code ${code}).`, 'panel');
     setState(inst, 'stopped');
     // Exit code 0 is a normal shutdown (for example from inside the game), not a crash: leave it stopped.
@@ -146,11 +190,14 @@ async function stopInst(inst) {
   const p = r.proc;
   try { await gameOf(inst).stop(inst, ctxFor(inst)); } catch (e) { log(inst.id, `Graceful stop failed: ${e.message}`, 'err'); }
   await new Promise((res) => {
-    const t = setTimeout(() => { if (p.exitCode === null) { log(inst.id, 'Did not stop in time; force stopping.', 'err'); try { p.kill(); } catch {} } res(); }, 60000);
+    const t = setTimeout(() => { if (p.exitCode === null) { log(inst.id, 'Did not stop in time; force stopping.', 'err'); if (gameOf(inst).ownsExe) execFile('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }, () => {}); else try { p.kill(); } catch {} } res(); }, 60000);
     p.once('exit', () => { clearTimeout(t); res(); });
   });
 }
-async function installInst(inst) {
+function installInst(inst) {
+  const job = runInstall(inst); rt(inst.id).job = job.catch(() => {}); return job;
+}
+async function runInstall(inst) {
   const r = rt(inst.id);
   if (r.proc) throw new Error('Stop the server before installing/updating.');
   if (r.state === 'installing') throw new Error('Already installing.');
@@ -207,13 +254,13 @@ function remember(r, s) {
 }
 async function allStatus() {
   const running = instances.filter((i) => rt(i.id).proc);
-  const ps = await procStats(running.map((i) => rt(i.id).proc.pid));
+  const ps = await procStats(running.map((i) => rt(i.id).pid));
   const out = {};
   await Promise.all(instances.map(async (inst) => {
     const r = rt(inst.id); const g = gameOf(inst);
     const s = { state: r.state, needsRestart: !!r.needsRestart, uptime: r.proc ? Date.now() - r.startedAt : 0, installed: g.installed(inst), port: inst.port, maxPlayers: inst.maxPlayers };
-    if (r.proc && ps[r.proc.pid]) {
-      const p = ps[r.proc.pid]; s.mem = p.mem;
+    if (r.proc && ps[r.pid]) {
+      const p = ps[r.pid]; s.mem = p.mem;
       if (r.lastCpu) s.cpu = Math.max(0, (p.cpu - r.lastCpu.cpu) / ((Date.now() - r.lastCpu.t) / 1000) / os.cpus().length * 100);
       r.lastCpu = { cpu: p.cpu, t: Date.now() };
     }
@@ -227,7 +274,7 @@ async function allStatus() {
 }
 // How much RAM a server can comfortably use before it's a problem (drives the green/yellow/red meters).
 function memBudget(inst) {
-  const GB = 1024 ** 3;
+  const GB = 1024 ** 3; const g = gameOf(inst); if (g.memBudget) return g.memBudget(inst);
   if (inst.game === 'minecraft') return Math.round((Number(inst.memoryMB) || 4096) * 1024 * 1024 * 1.3); // heap + JVM overhead
   if (inst.game === 'palworld') return 16 * GB; // Pocketpair recommends 16 GB; Palworld memory grows over time
   if (inst.game === 'terraria') return (inst.flavor === 'tmodloader' ? 4 : 2) * GB;
@@ -283,7 +330,7 @@ setInterval(refreshVersionCache, 6 * 3600e3);
 function publicInst(inst) {
   const g = gameOf(inst);
   const flavor = g.flavors.find((f) => f.id === inst.flavor) || {};
-  return { ...inst, gameName: g.name, flavorName: flavor.name || inst.flavor, protocol: g.protocol, maxPlayersLimit: g.maxPlayersLimit, state: rt(inst.id).state,
+  return { ...inst, secret: undefined, gameName: g.name, notice: g.notice ? g.notice(inst) : null, worldsUi: g.worldsUi || null, steamGame: !!g.update, canImport: !!g.modpack, liveContent: !!g.liveContent, extraPorts: g.extraPorts || null, portSpan: g.portSpan || 1, flavorName: flavor.name || inst.flavor, protocol: g.protocol, maxPlayersLimit: g.maxPlayersLimit, state: rt(inst.id).state,
     contentLabel: typeof g.content.label === 'function' ? g.content.label(inst) : g.content.label, quickCommands: g.quickCommands, help: g.help,
     playerActions: g.playerActions || [], playerStats: !!g.playerStats, accept: g.content.accept, worldFields: g.worlds.createFields, installed: g.installed(inst) };
 }
@@ -291,12 +338,13 @@ function publicInst(inst) {
 const defPort = (game) => Number((hub.defaultPorts || {})[game]) || GAMES[game].defaultPort;
 function nextPort(game, wanted) {
   const g = GAMES[game]; let p = Number(wanted) || defPort(game);
-  const used = new Set(instances.filter((i) => gameOf(i).protocol === g.protocol || i.game === game).map((i) => i.port));
-  while (used.has(p)) p++;
+  // Some games use the next port(s) too (g.portSpan), so whole ranges must not overlap.
+  const span = g.portSpan || 1; const used = new Set(instances.filter((i) => gameOf(i).protocol === g.protocol || i.game === game).flatMap((i) => Array.from({ length: gameOf(i).portSpan || 1 }, (_, n) => i.port + n)));
+  while (Array.from({ length: span }, (_, n) => p + n).some((x) => used.has(x))) p++;
   return p;
 }
 function createInst(b) {
-  const g = GAMES[b.game]; if (!g) throw new Error('Unknown game');
+  const g = GAMES[b.game]; if (!g) throw new Error('Unknown game'); if (b.options && b.options.token && !/^[A-Fa-f0-9]{32}$/.test(b.options.token)) throw new Error("Steam server token: that doesn't look right. It's 32 letters and numbers.");
   const base = U.safeName(b.name || g.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || b.game;
   let id = base; let n = 2; while (instances.some((i) => i.id === id) || fs.existsSync(path.join(U.SERVERS, id))) id = `${base}-${n++}`;
   const inst = { id, game: b.game, name: b.name || g.name, flavor: b.flavor || g.flavors[0].id, version: b.version, dir: path.join(U.SERVERS, id),
@@ -305,10 +353,12 @@ function createInst(b) {
   if (b.memoryMB) inst.memoryMB = Number(b.memoryMB);
   if (b.eulaAccepted) inst.eulaAccepted = true;
   if (b.loaderVersion) inst.loaderVersion = b.loaderVersion;
+  if (g.applyCreate) g.applyCreate(inst, b.options || {});
   fs.mkdirSync(inst.dir, { recursive: true });
   instances.push(inst); saveInstances();
   log(inst.id, `Created ${g.name} server "${inst.name}" (${inst.flavor} ${inst.version || ''}) on port ${inst.port}.`, 'panel');
   installInst(inst).then(async () => {
+    if (!instances.includes(inst)) return; // deleted while it was installing
     if (b.afterInstall) {
       setState(inst, 'installing');
       let res; try { res = await b.afterInstall(inst); } catch (e) { log(inst.id, `Modpack import failed: ${e.message}`, 'err'); } finally { setState(inst, 'stopped'); saveInstances(); }
@@ -351,7 +401,7 @@ function safeFile(inst, rel) {
   if (!p.startsWith(path.resolve(inst.dir))) throw new Error('Path outside the server folder');
   return p;
 }
-const TEXT_EXT = /\.(txt|properties|json|json5|ya?ml|toml|cfg|conf|ini|lua|log|md|xml|csv|sk|js|mcmeta|bat|sh|secret)$/i;
+const TEXT_EXT = /\.(txt|properties|json|json5|ya?ml|toml|cfg|conf|ini|vdf|gi|lua|log|md|xml|csv|sk|js|mcmeta|bat|sh|secret)$/i;
 
 // ---------------------------------------------------------------- routes
 const routes = [];
@@ -443,11 +493,15 @@ route('POST', '/api/playit/setup', async () => { hub.network = 'playit'; U.write
 route('POST', '/api/playit/start', async () => playit.start());
 route('POST', '/api/playit/stop', async () => playit.stop());
 route('POST', '/api/playit/reset', async () => playit.reset());
-route('GET', '/api/games', async () => Object.values(GAMES).map((g) => ({ id: g.id, name: g.name, description: g.description, flavors: g.flavors, defaultPort: defPort(g.id), standardPort: g.defaultPort, protocol: g.protocol, maxPlayersLimit: g.maxPlayersLimit, defaults: g.defaults() })));
+route('GET', '/api/games', async () => Object.values(GAMES).map((g) => ({ id: g.id, name: g.name, description: g.description, flavors: g.flavors, defaultPort: defPort(g.id), standardPort: g.defaultPort, protocol: g.protocol, maxPlayersLimit: g.maxPlayersLimit, defaults: g.defaults(), letter: g.letter, color: g.color, howto: g.howto, connect: !!g.connect, createFields: g.createFields || [], modpacks: !!g.modpack, sizeNote: g.sizeNote || '', extraPorts: g.extraPorts || null, portSpan: g.portSpan || 1, signIn: g.signIn || '' })));
 route('GET', '/api/games/:game/versions', async (b, q, m) => versionsFor(m.game, q.get('flavor')));
 route('GET', '/api/instances', async () => instances.map(publicInst));
-route('GET', '/api/modpacks/:game', async (b, q, m) => { const p = GAMES[m.game].modpack; return p ? { accept: p.accept, formats: p.formats, sources: p.sources, createsServer: p.createsServer } : null; });
-route('GET', '/api/modpacks/:game/search', async (b, q, m) => GAMES[m.game].modpack.search(q.get('source'), q.get('q') || '', hub));
+route('GET', '/api/modpacks/:game', async (b, q, m) => { const p = modpackOf(m.game); return { accept: p.accept, formats: p.formats, sources: typeof p.sources === 'function' ? await p.sources(hub) : p.sources, createsServer: p.createsServer }; });
+// Every search can be paged, sorted and filtered: ?page=2&sort=downloads&f.category=magic. Answers { items, page, pages, total }.
+const searchOpts = (q) => ({ page: Math.max(1, parseInt(q.get('page'), 10) || 1), sort: q.get('sort') || '', filter: Object.fromEntries([...q].filter(([k, v]) => k.startsWith('f.') && v).map(([k, v]) => [k.slice(2), v])) });
+const asPage = (r, o) => (Array.isArray(r) ? { items: r, page: 1, pages: 1, total: r.length } : { page: o.page, pages: 1, total: r.items.length, ...r });
+const modpackOf = (game) => { const g = GAMES[game]; if (!g || !g.modpack) throw new Error('This game has no modpack support.'); return g.modpack; };
+route('GET', '/api/modpacks/:game/search', async (b, q, m) => { const o = searchOpts(q); return asPage(await modpackOf(m.game).search(q.get('source'), q.get('q') || '', hub, o), o); });
 route('GET', '/api/modpacks/:game/versions', async (b, q, m) => { const p = GAMES[m.game].modpack; return p && p.versions ? p.versions(q.get('source'), q.get('ref'), hub) : []; });
 route('POST', '/api/modpacks/:game/import', async (b, q, m) => {
   const g = GAMES[m.game];
@@ -475,10 +529,10 @@ route('POST', '/api/i/:id/command', async (b, q, m) => {
 });
 route('POST', '/api/i/:id/broadcast', async (b, q, m) => { const i = getInst(m.id); const c = gameOf(i).broadcast(String(b.message || '')); log(i.id, `> ${c}`, 'cmd'); await gameOf(i).command(i, c, ctxFor(i)); return { ok: true }; });
 route('GET', '/api/i/:id/log', async (b, q, m) => rt(m.id).log.slice(-1500));
-route('GET', '/api/i/:id/options', async (b, q, m) => getInst(m.id));
+route('GET', '/api/i/:id/options', async (b, q, m) => ({ ...getInst(m.id), secret: undefined }));
 route('POST', '/api/i/:id/options', async (b, q, m) => {
   const i = getInst(m.id); const g = gameOf(i);
-  const allowed = ['name', 'port', 'maxPlayers', 'autoStart', 'autoRestart', 'backupOnStart', 'keepBackups', 'launchArgs', 'memoryMB', 'jvmArgs', 'eulaAccepted', 'shareAddress'];
+  const allowed = ['name', 'port', 'maxPlayers', 'autoStart', 'autoRestart', 'backupOnStart', 'keepBackups', 'launchArgs', 'memoryMB', 'jvmArgs', 'eulaAccepted', 'shareAddress', 'updateOnStart'];
   for (const k of allowed) if (k in b) i[k] = b[k];
   if ('maxPlayers' in b) i.maxPlayers = Math.max(1, Math.min(g.maxPlayersLimit, Math.round(Number(b.maxPlayers)) || 1));
   if ('port' in b) i.port = Number(b.port) || i.port;
@@ -486,8 +540,9 @@ route('POST', '/api/i/:id/options', async (b, q, m) => {
   saveInstances(); settingsChanged(i); return publicInst(i);
 });
 route('POST', '/api/i/:id/delete', async (b, q, m) => {
-  const i = getInst(m.id); await stopInst(i);
+  const i = getInst(m.id); const r = rt(i.id); await stopInst(i);
   instances = instances.filter((x) => x.id !== i.id); saveInstances();
+  if (r.state === 'installing') { const done = U.cancelRuns(i.dir); await Promise.race([r.job, U.sleep(30000)]); done(); }
   if (b.deleteFiles) { fs.rmSync(i.dir, { recursive: true, force: true }); fs.rmSync(path.join(U.DATA, 'instances', i.id), { recursive: true, force: true }); fs.rmSync(path.join(U.DATA, 'disabled', i.id), { recursive: true, force: true }); }
   runtime.delete(i.id); hubLog(`Removed server "${i.name}"${b.deleteFiles ? ' and deleted its files' : ''}.`);
   return { ok: true };
@@ -506,14 +561,14 @@ route('GET', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id)
 route('POST', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); gameOf(i).settings.set(i, b); saveInstances(); const r = rt(i.id); r.needsRestart = !!r.proc; log(i.id, `Settings saved: ${Object.keys(b).map((k) => k.replace(/^tweak\./, '')).join(', ')}.${r.proc ? ' Restart the server to apply.' : ''}`, 'panel'); settingsChanged(i); return { ok: true }; });
 
 route('GET', '/api/i/:id/worlds', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).worlds.list(i); });
-route('POST', '/api/i/:id/worlds/create', async (b, q, m) => { const i = getInst(m.id); const r = gameOf(i).worlds.create(i, b); log(i.id, `New world "${b.name || r.id}" set as active. ${r.note || ''}`, 'panel'); return r; });
-route('POST', '/api/i/:id/worlds/activate', async (b, q, m) => { const i = getInst(m.id); gameOf(i).worlds.activate(i, b.id); log(i.id, `Active world set to ${b.id}. Restart the server to load it.`, 'panel'); return { ok: true }; });
+route('POST', '/api/i/:id/worlds/create', async (b, q, m) => { const i = getInst(m.id); const g = gameOf(i); const r = await g.worlds.create(i, b, ctxFor(i)); saveInstances(); if (g.worldsUi) log(i.id, `Added ${r.id}. ${r.note || ''}`, 'panel'); else log(i.id, `New world "${b.name || r.id}" set as active. ${r.note || ''}`, 'panel'); return r; });
+route('POST', '/api/i/:id/worlds/activate', async (b, q, m) => { const i = getInst(m.id); const r = await gameOf(i).worlds.activate(i, b.id, ctxFor(i)); saveInstances(); settingsChanged(i); log(i.id, r && r.live ? `Switching to ${b.id}...` : `Active world set to ${b.id}. Restart the server to load it.`, 'panel'); return { ok: true, live: !!(r && r.live) }; });
 route('POST', '/api/i/:id/worlds/rename', async (b, q, m) => { const i = getInst(m.id); const w = gameOf(i).worlds; if (!w.rename) throw new Error('Renaming is not supported for this game.'); w.rename(i, b.id, b.name); return { ok: true }; });
 route('POST', '/api/i/:id/worlds/delete', async (b, q, m) => {
   const i = getInst(m.id); const w = gameOf(i).worlds;
   const p = w.dir(i, b.id);
   if (fs.existsSync(p)) { const dest = path.join(backupRoot(i), `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}_deleted-world-${U.safeName(b.id)}`); fs.cpSync(p, fs.statSync(p).isDirectory() ? dest : path.join(dest, path.basename(p)), { recursive: true }); }
-  w.remove(i, b.id); log(i.id, `Deleted world ${b.id} (a copy was kept in Backups).`, 'panel'); return { ok: true };
+  w.remove(i, b.id); saveInstances(); log(i.id, `Deleted world ${b.id} (a copy was kept in Backups).`, 'panel'); return { ok: true };
 });
 
 route('GET', '/api/i/:id/backups', async (b, q, m) => { const d = backupRoot(getInst(m.id)); return fs.existsSync(d) ? fs.readdirSync(d).sort().reverse().map((n) => ({ name: n, size: U.dirSize(path.join(d, n)) })) : []; });
@@ -522,14 +577,14 @@ route('POST', '/api/i/:id/backup/restore', async (b, q, m) => { restoreBackup(ge
 
 route('GET', '/api/i/:id/content', async (b, q, m) => {
   const i = getInst(m.id); const g = gameOf(i);
-  return { items: C.list(i).map((c) => ({ ...c, configFiles: g.content.configFiles(i, c) })), untracked: g.content.untracked(i), sources: g.content.sources(i, hub), banner: g.content.banner(i), blocked: g.content.blocked ? g.content.blocked(i) : [], label: publicInst(i).contentLabel };
+  return { items: C.list(i).map((c) => ({ ...c, configFiles: g.content.configFiles(i, c) })), untracked: g.content.untracked(i), sources: await g.content.sources(i, hub), banner: g.content.banner(i), blocked: g.content.blocked ? g.content.blocked(i) : [], label: publicInst(i).contentLabel };
 });
 route('POST', '/api/i/:id/content/blocked', async (b, q, m) => {
   const i = getInst(m.id); const c = gameOf(i).content; if (!c.findBlocked) return { found: [], left: [] };
   if (b.action === 'dismiss') { c.dismissBlocked(i); return { found: [], left: [] }; }
   return c.findBlocked(i, ctxFor(i));
 });
-route('GET', '/api/i/:id/content/search', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).content.search(i, q.get('source'), q.get('q') || '', hub); });
+route('GET', '/api/i/:id/content/search', async (b, q, m) => { const i = getInst(m.id); const o = searchOpts(q); return asPage(await gameOf(i).content.search(i, q.get('source'), q.get('q') || '', hub, o), o); });
 route('POST', '/api/i/:id/content/install', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).content.install(i, b.source, b.item, ctxFor(i), hub); });
 route('POST', '/api/i/:id/content/install-url', async (b, q, m) => {
   const i = getInst(m.id); const tmp = U.tmpPath('dl');
@@ -545,7 +600,7 @@ route('POST', '/api/i/:id/content/toggle', async (b, q, m) => {
 route('POST', '/api/i/:id/content/remove', async (b, q, m) => {
   const i = getInst(m.id); const it = C.remove(i, b.id); const g = gameOf(i);
   if (it && g.content.onRemove) g.content.onRemove(i, it);
-  log(i.id, `Removed "${it ? it.name : b.id}".`, 'panel'); return { ok: true };
+  saveInstances(); log(i.id, `Removed "${it ? it.name : b.id}".`, 'panel'); return { ok: true };
 });
 
 route('GET', '/api/i/:id/files', async (b, q, m) => {
@@ -586,7 +641,8 @@ route('GET', '/api/i/:id/content-file', async (b, q, m) => {
 route('POST', '/api/i/:id/content-file', async (b, q, m) => {
   const i = getInst(m.id); const it = C.find(i, b.item);
   const p = it && it.files.includes(b.file) ? C.filePath(i, it, b.file) : safeFile(i, b.file);
-  fs.writeFileSync(p, b.content); log(i.id, `Saved ${b.file}. Restart the server to apply.`, 'panel'); return { ok: true };
+  fs.writeFileSync(p, b.content); const g = gameOf(i); const live = it && rt(i.id).state === 'running' && g.content.onConfigSaved && await g.content.onConfigSaved(i, it, ctxFor(i));
+  log(i.id, `Saved ${b.file}.${live ? ' It is in use now.' : ' Restart the server to apply.'}`, 'panel'); return { ok: true, live: !!live };
 });
 
 // ---------------------------------------------------------------- HTTP server

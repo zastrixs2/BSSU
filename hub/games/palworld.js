@@ -374,6 +374,7 @@ function setActiveWorld(inst, id) {
 }
 const worldNames = (inst) => U.readJSON(path.join(U.DATA, 'instances', inst.id, 'world-names.json'), {});
 
+const TS_SORTS = [{ id: 'downloads', name: 'Most downloads' }, { id: 'likes', name: 'Most liked' }, { id: 'newest', name: 'Newest' }, { id: 'updated', name: 'Recently updated' }, { id: 'name', name: 'Name' }];
 module.exports = {
   id: 'palworld',
   name: 'Palworld',
@@ -584,23 +585,26 @@ module.exports = {
     label: 'Mods',
     sources(inst) {
       return [
-        { id: 'thunderstore', name: 'Thunderstore', description: 'Palworld mods with one-click install.' },
+        { id: 'thunderstore', name: 'Thunderstore', description: 'Palworld mods with one-click install.', sorts: TS_SORTS, filters: [{ id: 'category', name: 'Category', options: ['Mods', 'Libraries', 'Tools', 'Audio', 'Misc'].map((c) => ({ id: c, name: c })) }] },
         { id: 'loader', name: 'Mod loader', description: 'UE4SS, needed for script (Lua) mods.' },
       ];
     },
     banner(inst) { return ue4ssInstalled(inst) ? null : 'UE4SS (the mod loader) is not installed. Script/Lua mods need it; .pak mods work without it. Get it from Browse → Mod loader.'; },
-    async search(inst, source, q) {
+    async search(inst, source, q, hub, o = {}) {
       if (source === 'loader') {
         return [{ id: 'ue4ss', name: 'UE4SS (mod loader)', author: 'UE4SS-RE', description: 'Script mod loader for Unreal Engine games. Required for Lua mods.', icon: '', downloads: null, url: 'https://github.com/UE4SS-RE/RE-UE4SS' }];
       }
       const pkgs = await U.fetchJSON('https://thunderstore.io/c/palworld/api/v1/package/');
       const skip = new Set(['r2modman', 'GaleModManager', 'unreal_shimloader']);
       const ql = (q || '').toLowerCase();
-      return pkgs.filter((p) => !p.is_deprecated && !skip.has(p.name)).map((p) => {
+      const cat = (o.filter || {}).category; const PER = 30; const page = o.page || 1;
+      const all = pkgs.filter((p) => !p.is_deprecated && !skip.has(p.name) && (!cat || (p.categories || []).includes(cat))).map((p) => {
         const v = p.versions[0];
         return { id: `ts-${p.full_name}`.toLowerCase(), name: p.name.replace(/_/g, ' '), author: p.owner, version: v.version_number, description: v.description, icon: v.icon,
-          downloads: p.versions.reduce((a, x) => a + x.downloads, 0), url: p.package_url, download: v.download_url };
-      }).filter((x) => !ql || (x.name + x.description + x.author).toLowerCase().includes(ql)).sort((a, b) => b.downloads - a.downloads);
+          downloads: p.versions.reduce((a, x) => a + x.downloads, 0), likes: p.rating_score, created: p.date_created, updated: p.date_updated, url: p.package_url, download: v.download_url };
+      }).filter((x) => !ql || (x.name + x.description + x.author).toLowerCase().includes(ql))
+        .sort({ likes: (a, b) => b.likes - a.likes, newest: (a, b) => String(b.created).localeCompare(a.created), updated: (a, b) => String(b.updated).localeCompare(a.updated), name: (a, b) => a.name.localeCompare(b.name) }[o.sort] || ((a, b) => b.downloads - a.downloads));
+      return { items: all.slice((page - 1) * PER, page * PER), page, pages: Math.max(1, Math.ceil(all.length / PER)), total: all.length };
     },
     async install(inst, source, item, ctx) {
       let url = item.download, version = item.version, meta = { id: item.id, name: item.name, source, icon: item.icon, url: item.url, description: item.description, version };

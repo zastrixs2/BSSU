@@ -27,7 +27,7 @@ nav#side { width: 236px; flex: none; background: var(--panel); border-right: 1px
 .foot { padding: 8px; font-size: 12px; color: var(--muted); }
 .gicon { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: #0b0d10; flex: none; }
 .gicon.big { width: 52px; height: 52px; border-radius: 12px; font-size: 24px; }
-.gicon.palworld { background: var(--palworld); } .gicon.minecraft { background: var(--minecraft); } .gicon.terraria { background: var(--terraria); }
+
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; display: inline-block; }
 .dot.running { background: var(--good); box-shadow: 0 0 6px var(--good); } .dot.starting, .dot.stopping, .dot.installing { background: var(--warn); } .dot.stopped { background: #59606b; }
 main { flex: 1; overflow: auto; padding: 22px 28px 40px; min-width: 0; }
@@ -70,8 +70,17 @@ table { width: 100%; border-collapse: collapse; } td, th { text-align: left; pad
 tr:last-child td { border-bottom: none; }
 .item { display: flex; gap: 12px; align-items: flex-start; }
 .item img, .item .ph { width: 54px; height: 54px; border-radius: 9px; background: var(--panel2); object-fit: cover; flex: none; }
+.item .ph { display: grid; place-items: center; font-size: 22px; font-weight: 700; color: var(--muted); }
 .item .body { flex: 1; min-width: 0; } .item .desc { color: var(--muted); font-size: 12.5px; margin: 3px 0 8px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .itemgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+/* search, sort, filters and pages */
+.bfind { margin-bottom: 12px; gap: 8px 10px; } .bfind > input { flex: 1 1 220px; max-width: 420px; } .bfind select { max-width: 190px; }
+.pick { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.pager { margin-top: 12px; gap: 6px; } .pager .btn.active { border-color: var(--accent); color: var(--accent); }
+dialog .itemgrid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+.cfgroup { border-left: 2px solid var(--line); padding-left: 14px; margin: 14px 0 4px; } .cfgroup h3 { margin: 0 0 4px; }
+.setrow textarea { width: 100%; max-width: 440px; font-family: Consolas, monospace; font-size: 12.5px; }
+[hidden] { display: none !important; }
 .drop { border: 2px dashed var(--line); border-radius: var(--r); padding: 22px; text-align: center; color: var(--muted); }
 .drop.hover { border-color: var(--accent); color: var(--text); }
 .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px 18px; }
@@ -122,8 +131,8 @@ textarea.editor { width: 100%; height: 55vh; font-family: Consolas, monospace; f
 
 /* real game icons + art */
 .gicon.img { background: transparent; overflow: hidden; padding: 0; }
-.gicon.img img { width: 100%; height: 100%; object-fit: cover; display: block; image-rendering: pixelated; }
-.gicon.img.palworld img { image-rendering: auto; }
+.gicon.img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gicon.img.minecraft img, .gicon.img.terraria img { image-rendering: pixelated; }
 .gamecard.hasart { position: relative; overflow: hidden; }
 .gamecard .gameart { position: absolute; inset: 0; background-size: cover; background-position: center; opacity: .18; pointer-events: none; mask-image: linear-gradient(90deg, transparent 0%, #000 70%); }
 .gamecard.hasart > * { position: relative; }

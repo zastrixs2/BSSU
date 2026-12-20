@@ -5,19 +5,20 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const main = $('#main');
 const S = { games: [], instances: [], status: {}, hub: {}, route: {}, logs: {} };
-const LETTER = { palworld: 'P', minecraft: 'M', terraria: 'T' };
+const gameInfo = (id) => S.games.find((g) => g.id === id) || { id, name: id, defaults: {} };
 // Real game icon when it's been downloaded (and the theme doesn't ask for letters); coloured letter badge otherwise.
 const gicon = (g, big) => {
   const real = S.hub && S.hub.icons && S.hub.icons[g] && S.hub.icons[g].icon && !(S.hub.theme && S.hub.theme.icons === 'letters');
-  return real ? `<span class="gicon img ${g}${big ? ' big' : ''}"><img src="/icons/${g}" alt="" onerror="this.parentNode.classList.remove('img');this.parentNode.textContent='${LETTER[g] || '?'}'"></span>`
-    : `<span class="gicon ${g}${big ? ' big' : ''}">${LETTER[g] || '?'}</span>`;
+  const letter = esc(gameInfo(g).letter || '?'); const c = `background:var(--${g})`;
+  return real ? `<span class="gicon img ${g}${big ? ' big' : ''}"><img src="/icons/${g}" alt="" onerror="const p=this.parentNode;p.classList.remove('img');p.style='${c}';p.textContent='${letter}'"></span>`
+    : `<span class="gicon${big ? ' big' : ''}" style="${c}">${letter}</span>`;
 };
 
 // ---------------------------------------------------------------- themes
 const THEME_KEYS = [['--accent', 'Accent'], ['--bg', 'Background'], ['--panel', 'Sidebar & cards'], ['--panel2', 'Inputs & hover'], ['--panel3', 'Raised'], ['--line', 'Borders'],
-  ['--text', 'Text'], ['--muted', 'Dim text'], ['--good', 'Good / running'], ['--warn', 'Warning'], ['--bad', 'Error'], ['--palworld', 'Palworld colour'], ['--minecraft', 'Minecraft colour'], ['--terraria', 'Terraria colour']];
+  ['--text', 'Text'], ['--muted', 'Dim text'], ['--good', 'Good / running'], ['--warn', 'Warning'], ['--bad', 'Error']]; // each game's colour is added in loadAll
 const BASE = { '--accent': '#4fb3ff', '--bg': '#0e1115', '--panel': '#161a20', '--panel2': '#1d222a', '--panel3': '#242a33', '--line': '#2a313b', '--text': '#e7eaef', '--muted': '#8b95a3',
-  '--good': '#3ecf8e', '--warn': '#f5b649', '--bad': '#ff5d5d', '--palworld': '#47b4ff', '--minecraft': '#5dbb4c', '--terraria': '#c98d45' };
+  '--good': '#3ecf8e', '--warn': '#f5b649', '--bad': '#ff5d5d' };
 const PRESETS = {
   default: { name: 'Default dark', vars: {} },
   midnight: { name: 'Midnight', vars: { '--accent': '#7c9cff', '--bg': '#0b1020', '--panel': '#121a2e', '--panel2': '#18223a', '--panel3': '#1f2b47', '--line': '#26324f', '--text': '#e6ecff', '--muted': '#8a96b8' } },
@@ -64,6 +65,7 @@ const cap = (s) => s[0].toUpperCase() + s.slice(1);
 async function loadAll() {
   [S.games, S.instances, S.hub] = await Promise.all([api('/api/games'), api('/api/instances'), api('/api/hub')]);
   S.status = await api('/api/status');
+  for (const g of S.games) { const k = `--${g.id}`; if (!BASE[k]) THEME_KEYS.push([k, `${g.name} colour`]); BASE[k] = g.color || '#8b95a3'; }
   applyTheme(S.hub.theme, true);
 }
 // The app window can stay open for days. If BSSU's page files changed since this page loaded, reload so it never runs old code.
@@ -93,7 +95,7 @@ function connect() {
     S.status[d.inst] = { ...(S.status[d.inst] || {}), state: d.state, ...(d.state === 'starting' ? { needsRestart: false } : {}) };
     const i = inst(d.inst); if (i) i.state = d.state;
     renderTree(); updateLive();
-    if (d.state === 'stopped' && S.route.view === 'server' && S.route.id === d.inst) refreshInstances();
+    if (['stopped', 'running'].includes(d.state) && S.route.view === 'server' && S.route.id === d.inst) refreshInstances();
   });
   // Settings were saved somewhere (this page, another window, Options): show the new values here too.
   es.addEventListener('settings', (ev) => { const d = JSON.parse(ev.data); S.status[d.inst] = { ...(S.status[d.inst] || {}), needsRestart: d.needsRestart }; syncForm(d.inst).catch(() => {}); drawSetNote(); });
@@ -105,7 +107,9 @@ function connect() {
     if (S.route.view === 'server' && S.route.id === e.inst) appendLog(e);
   });
 }
-async function refreshInstances() { S.instances = await api('/api/instances'); renderTree(); }
+async function refreshInstances() { S.instances = await api('/api/instances'); renderTree(); drawNotice(); }
+// What the owner still has to do for this server, such as signing in (on Overview and Console).
+function drawNotice() { const n = $('#notice'); if (!n || S.route.view !== 'server') return; const t = ['overview', 'console'].includes(S.route.tab) && (inst(S.route.id) || {}).notice; n.innerHTML = t ? `<div class="banner">${linkify(t)}</div>` : ''; }
 
 // ---------------------------------------------------------------- updates
 let UPD = {};
@@ -223,11 +227,9 @@ async function copyText(text) {
   toast('Copied!');
 }
 const lanIp = () => [...(S.hub.lanIps || [])].sort((a, b) => (/^192\.168\./.test(b) - /^192\.168\./.test(a)) || (/^(10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(b) - /^(10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a)))[0] || '127.0.0.1';
-const HOWTO = {
-  palworld: 'In Palworld: Join Multiplayer Game → paste the address in the box at the bottom → Connect.',
-  minecraft: 'In Minecraft (Java): Multiplayer → Add Server → paste the address → Done → Join.',
-  terraria: 'In Terraria: Multiplayer → Join via IP → type the IP, then the port.',
-};
+// Every port friends need for a server: most games use one, some also use the next one.
+const portsOf = (s) => [s.port, ...(s.extraPorts || []).map((x) => s.port + x.offset)];
+const portText = (s) => `${s.protocol} ${portsOf(s).join(' and ')}`;
 // Works out the best address for friends: custom (e.g. playit) > No-IP hostname > public IP; plus the home-network one.
 async function joinInfo(s) {
   const net = S.hub.network || 'portforward';
@@ -240,13 +242,13 @@ async function joinInfo(s) {
   return { internet, how, net, lan: `${lanIp()}:${s.port}` };
 }
 async function serverPassword(s) {
-  try { const list = await api(`/api/i/${s.id}/settings`); const p = (list || []).find((x) => /^(ServerPassword|password)$/i.test(x.key)); return p && p.value ? String(p.value) : ''; } catch { return ''; }
+  try { const list = await api(`/api/i/${s.id}/settings`); const p = (list || []).find((x) => /^(Server|sv_)?password$/i.test(x.key)); return p && p.value ? String(p.value) : ''; } catch { return ''; }
 }
 async function inviteText(s, j) {
-  const g = S.games.find((x) => x.id === s.game) || { name: s.game };
+  const g = gameInfo(s.game);
   const addr = j.internet || j.lan; const pw = await serverPassword(s);
   const [host, port] = [addr.slice(0, addr.lastIndexOf(':')), addr.slice(addr.lastIndexOf(':') + 1)];
-  return [`Join my ${g.name} server "${s.name}"!`, s.game === 'terraria' ? `IP: ${host}\nPort: ${port}` : `Address: ${addr}`, pw ? `Password: ${pw}` : '', HOWTO[s.game] || ''].filter(Boolean).join('\n');
+  return [`Join my ${g.name} server "${s.name}"!`, ['terraria', 'zomboid'].includes(s.game) ? `IP: ${host}\nPort: ${port}` : g.connect ? `${s.game === 'rust' ? 'client.connect' : 'connect'} ${addr}` : `Address: ${addr}`, pw ? `Password: ${pw}` : '', g.howto || ''].filter(Boolean).join('\n');
 }
 async function drawShare(s, box) {
   if (!box) return;
@@ -260,7 +262,7 @@ async function drawShare(s, box) {
   else if (j.net === 'lan') main = `<div class="sharerow"><div class="muted small">Internet play is off (home network only). <a href="#/settings">Change in Hub settings</a></div></div>`;
   else main = `<div class="sharerow"><div class="muted small">Couldn't look up your public IP (offline?). <a href="#" id="shRetry">Try again</a></div></div>`;
   const fwdWarn = j.net === 'portforward' && !s.shareAddress && !(S.hub.forwardedPorts || []).includes(Number(s.port))
-    ? `<div class="muted small" style="margin-top:6px">⚠ Port ${s.port} (${s.protocol}) isn't in your forwarded ports list. Friends outside your home can only join if it's forwarded on your router. <a href="#/settings">Network settings</a></div>` : '';
+    ? `<div class="muted small" style="margin-top:6px">⚠ Port ${s.port} (${s.protocol}) isn't in your forwarded ports list. Friends outside your home can only join if ${portText(s)} ${portsOf(s).length > 1 ? 'are' : 'is'} forwarded on your router. <a href="#/settings">Network settings</a></div>` : '';
   box.innerHTML = `<div class="row between"><h3 style="margin:0">Share with friends</h3><button class="btn primary" id="shInvite">Copy invite message</button></div>
     ${main}${fwdWarn}
     ${row('Same Wi-Fi / home network', j.lan)}
@@ -382,7 +384,7 @@ function setMeter(el, ratio) {
 function memHealth(st, game) {
   if (!st.mem || !st.memBudget) return { ratio: null, text: '' };
   const ratio = st.mem / st.memBudget; const lv = level(ratio);
-  return { ratio, text: `<b class="${lv}">${LEVEL_TEXT[lv]}</b> · ${fmtBytes(st.mem)} of ~${fmtBytes(st.memBudget)} healthy budget${lv === 'bad' ? ' — consider a restart' + (game === 'minecraft' ? ' or giving it more RAM in Options' : '') : ''}` };
+  return { ratio, text: `<b class="${lv}">${LEVEL_TEXT[lv]}</b> · ${fmtBytes(st.mem)} of ~${fmtBytes(st.memBudget)} healthy budget${lv === 'bad' ? ' — consider a restart' + (gameInfo(game).defaults.memoryMB ? ' or giving it more RAM in Options' : '') : ''}` };
 }
 function renderSys() {
   const sy = S.status._system; if (!sy) return;
@@ -429,11 +431,51 @@ function renderGame(gid) {
   main.innerHTML = `
     <div class="crumbs"><a href="#/">Games</a> › ${esc(g.name)}</div>
     <div class="row between"><div class="row">${gicon(gid, true)}<div><h1>${esc(g.name)} servers</h1><div class="muted small">${esc(g.description)}</div></div></div>
-      <div class="row"><button class="btn" id="packBtn">Import modpack</button><button class="btn primary" id="newSrv">+ New ${esc(g.name)} server</button></div></div>
+      <div class="row">${g.modpacks ? '<button class="btn" id="packBtn">Import modpack</button>' : ''}<button class="btn primary" id="newSrv">+ New ${esc(g.name)} server</button></div></div>
     <div style="margin-top:20px">${servers.length ? serverCards(servers) : `<div class="card empty"><h2>No ${esc(g.name)} servers yet</h2><p>Click <b>New ${esc(g.name)} server</b> — pick a type and version and the hub downloads and sets everything up.</p></div>`}</div>`;
   $('#newSrv').onclick = () => openWizard(gid);
-  $('#packBtn').onclick = () => openPackDialog(gid, null);
+  if (g.modpacks) $('#packBtn').onclick = () => openPackDialog(gid, null);
   bindCommon();
+}
+
+// ---------------------------------------------------------------- browsing mods, plugins and modpacks: search box, sort menu, filters and pages
+const NEED_KEY = '<div class="banner">CurseForge needs your own free API key. Get one at <a href="https://console.curseforge.com/" target="_blank">console.curseforge.com</a>, then paste it in <a href="#/settings" data-shut>Hub settings</a>.</div>';
+// src is a source from the hub ({ id, name, description, sorts, filters, needsKey, linkOnly }). o: url (search address without the search itself),
+// what ('modpacks'), button(item) -> html, pick(item, button), keep (an object that remembers the search), height (scrolls inside this many pixels).
+function browse(box, src, o) {
+  if (src.needsKey) { box.innerHTML = NEED_KEY; $('[data-shut]', box).onclick = () => $('#dlg').close(); return; }
+  if (src.linkOnly) { box.innerHTML = `<div class="card muted">${esc(src.description)} Both are under <b>Add from file / link</b>.</div>`; return; }
+  const st = o.keep || {}; st.q = st.q || ''; st.page = st.page || 1; st.sort = st.sort || ''; st.f = st.f || {}; let run = 0;
+  const opt = (list, cur) => list.map((x) => `<option value="${esc(x.id)}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  box.innerHTML = `${src.description && !o.plain ? `<div class="muted small" style="margin-bottom:8px">${esc(src.description)}</div>` : ''}
+    <form class="row bfind"><input placeholder="Search ${esc(src.name)}${src.id === 'workshop' ? ' or paste a Workshop link' : ''}…" value="${esc(st.q)}"><button class="btn">Search</button>
+      ${(src.filters || []).filter((f) => f.options.length).map((f) => `<label class="pick"><span>${esc(f.name)}</span><select data-bf="${esc(f.id)}"><option value="">${esc(f.none || 'Any')}</option>${opt(f.options, st.f[f.id])}</select></label>`).join('')}
+      ${(src.sorts || []).length ? `<label class="pick"><span>Sort by</span><select data-bs>${opt(src.sorts, st.sort)}</select></label>` : ''}</form>
+    <div class="bres" ${o.height ? `style="max-height:${o.height}px;overflow:auto"` : ''}><div class="itemgrid"></div></div><div class="row pager"></div>`;
+  const out = $('.itemgrid', box), pager = $('.pager', box), input = $('.bfind input', box);
+  const go = async (page) => {
+    const me = ++run; st.q = input.value.trim(); st.page = page || 1;
+    $$('[data-bf]', box).forEach((x) => { const f = src.filters.find((y) => y.id === x.dataset.bf); st.f[f.id] = x.value; x.disabled = !!(f.notWithSearch && st.q); x.title = x.disabled ? `${src.name} can't use this together with a search.` : ''; });
+    const p = new URLSearchParams({ source: src.id, q: st.q, page: st.page }); const sort = $('[data-bs]', box); if (sort) { st.sort = sort.value; p.set('sort', st.sort); }
+    $$('[data-bf]', box).forEach((x) => { if (x.value && !x.disabled) p.set('f.' + x.dataset.bf, x.value); });
+    out.innerHTML = '<div class="muted">Searching…</div>'; pager.innerHTML = '';
+    let r; try { r = await api(`${o.url}${o.url.includes('?') ? '&' : '?'}${p}`); } catch (e) { if (me === run && box.isConnected) out.innerHTML = `<div class="banner">${esc(e.message)}</div>`; return; }
+    if (me !== run || !box.isConnected) return;
+    out.innerHTML = r.items.map((x, i) => `<div class="card item">${x.icon ? `<img src="${esc(x.icon)}" alt="" loading="lazy">` : `<div class="ph">${esc((x.name || x.title||'?').trim()[0].toUpperCase())}</div>`}
+      <div class="body"><div class="row between"><b>${esc(x.name)}</b>${x.author ? `<span class="muted small">by ${esc(x.author)}</span>` : ''}</div><div class="desc">${esc(x.description || '')}</div>
+        <div class="row small">${x.downloads != null ? `<span class="tag">${fmtNum(x.downloads)} ${src.id === 'workshop' ? 'subscribers' : 'downloads'}</span>` : ''}${x.stars != null ? `<span class="tag">${fmtNum(x.stars)} stars</span>` : ''}${x.note ? `<span class="tag">${esc(o.note ? o.note(x.note) : x.note)}</span>` : ''}
+          <span style="flex:1"></span>${x.url ? `<a href="${esc(x.url)}" target="_blank" class="muted small">page</a>` : ''}<button type="button" class="btn sm" data-bi="${i}"></button></div></div></div>`).join('') || `<div class="muted">No ${esc(o.what || 'results')} found. Try another search${(src.filters || []).length ? ' or other filters' : ''}.</div>`;
+    $$('[data-bi]', out).forEach((b) => { const it = r.items[b.dataset.bi]; const l = o.label(it); b.textContent = l.text; b.classList.toggle('primary', !l.dim); b.onclick = () => o.pick(it, b); });
+    $('.bres', box).scrollTop = 0;
+    const last = Math.max(1, r.pages || 1); if (last < 2 && st.page < 2) { pager.innerHTML = r.total != null && r.items.length ? `<span class="muted small">${r.total.toLocaleString()} found</span>` : ''; return; }
+    const near = [...new Set([1, st.page - 1, st.page, st.page + 1, last])].filter((n) => n >= 1 && n <= last).sort((a, b) => a - b);
+    pager.innerHTML = `<button class="btn sm" data-pg="${st.page - 1}" ${st.page < 2 ? 'disabled' : ''}>‹ Back</button>${near.map((n, i) => `${i && n - near[i - 1] > 1 ? '<span class="muted">…</span>' : ''}<button class="btn sm ${n === st.page ? 'active' : ''}" data-pg="${n}">${n.toLocaleString()}</button>`).join('')}<button class="btn sm" data-pg="${st.page + 1}" ${st.page >= last ? 'disabled' : ''}>Next ›</button>
+      ${r.total != null ? `<span class="muted small">${r.total.toLocaleString()} found</span>` : ''}`;
+    $$('[data-pg]', pager).forEach((b) => b.onclick = () => { go(Number(b.dataset.pg)); if (!o.height) box.scrollIntoView({ block: 'start' }); });
+  };
+  $('.bfind', box).onsubmit = (e) => { e.preventDefault(); go(1); };
+  $$('select', box).forEach((x) => x.onchange = () => go(1));
+  go(st.page);
 }
 
 // ---------------------------------------------------------------- modpack import (new server or into an existing one)
@@ -457,7 +499,7 @@ async function openPackDialog(gid, target) {
       <h3 style="margin-top:18px">From a file</h3>
       <div class="drop" id="pDrop">Drop a modpack here (${esc(P.accept)}) or <input type="file" id="pFile" accept="${esc(P.accept)}"></div>
       ${P.sources.map((s) => `<h3 style="margin-top:18px">${esc(s.name)}</h3>${s.kind === 'search'
-        ? `<form class="row" data-psearch="${s.id}"><input placeholder="Search modpacks…" style="flex:1"><button class="btn">Search</button></form><div class="itemgrid" data-pres="${s.id}" style="margin-top:10px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))"></div>`
+        ? `<div data-psearch="${s.id}"></div>`
         : `<form class="row" data-ptext="${s.id}"><input placeholder="${esc(s.placeholder || '')}" style="flex:1"><button class="btn primary">Import</button></form>`}`).join('')}
     </div>`;
   dlg.showModal();
@@ -486,27 +528,16 @@ async function openPackDialog(gid, target) {
     try { await done(await api(`/api/modpacks/${gid}/import`, { ...o, source, ref })); } catch (e) { if (btn) { btn.disabled = false; btn.textContent = 'Use this pack'; } throw e; }
   });
   $$('[data-ptext]').forEach((f) => f.onsubmit = (e) => { e.preventDefault(); importRef(f.dataset.ptext, $('input', f).value.trim(), $('button', f)); });
-  $$('[data-psearch]').forEach((f) => {
-    const src = f.dataset.psearch; const box = $(`[data-pres="${src}"]`);
-    const run = async () => {
-      box.innerHTML = '<div class="muted">Searching…</div>';
-      try {
-        const res = await api(`/api/modpacks/${gid}/search?source=${src}&q=${encodeURIComponent($('input', f).value.trim())}`);
-        box.innerHTML = res.map((r, i) => `<div class="card item">${r.icon ? `<img src="${esc(r.icon)}" loading="lazy" alt="">` : '<div class="ph"></div>'}<div class="body">
-          <b>${esc(r.name)}</b><div class="desc">${esc(r.description || '')}</div><div class="row small">${r.downloads != null ? `<span class="tag">${fmtNum(r.downloads)} downloads</span>` : ''}${r.note ? `<span class="tag">MC ${esc(r.note)}</span>` : ''}
-          <span style="flex:1"></span><a href="${esc(r.url)}" target="_blank" class="muted small">page</a><button class="btn sm primary" data-pick="${i}">Use this pack</button></div></div></div>`).join('') || '<div class="muted">No modpacks found.</div>';
-        $$('[data-pick]', box).forEach((b) => b.onclick = () => importRef(src, res[b.dataset.pick].id, b));
-      } catch (e) { box.innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
-    };
-    f.onsubmit = (e) => { e.preventDefault(); run(); };
-    if (src === 'modrinth') run();
+  $$('[data-psearch]').forEach((box) => {
+    const src = P.sources.find((x) => x.id === box.dataset.psearch);
+    browse(box, src, { url: `/api/modpacks/${gid}/search`, what: 'modpacks', height: 380, note: (n) => (gid === 'minecraft' ? `MC ${n}` : n), label: () => ({ text: 'Use this pack' }), pick: (r, b) => importRef(src.id, r.id, b) });
   });
 }
 
 // ---------------------------------------------------------------- create wizard
 async function openWizard(gid) {
   const g = S.games.find((x) => x.id === gid);
-  const W = { flavor: g.flavors[0].id, versions: [], version: null, pack: null, packSrc: 'modrinth', q: '' };
+  const W = { flavor: g.flavors[0].id, versions: [], version: null, pack: null, packSrc: 'modrinth', keep: {}, sources: null };
   const canPack = gid === 'minecraft'; const isPack = () => W.flavor === 'modpack';
   const dlg = $('#dlg');
   const body = () => `
@@ -517,23 +548,27 @@ async function openWizard(gid) {
       <h3 style="margin-top:18px">${g.flavors.length > 1 ? '2. ' : ''}Details</h3>
       <div class="form">
         <label>Name<input type="text" id="wName" value="${esc(g.name + ' Server')}"></label>
-        ${isPack() ? '' : '<label>Version<select id="wVer"><option>Loading…</option></select></label>'}
-        <label>Port (${g.protocol}) <span class="muted small">— editable; standard is ${g.standardPort || g.defaultPort}</span><input type="number" id="wPort" min="1" max="65535" value="${nextFreePort(g)}"></label>
+        ${isPack() ? '' : '<label id="wVerL">Version<select id="wVer"><option>Loading…</option></select></label>'}
+        ${isPack() ? '' : (g.createFields || []).map((f) => `<label>${esc(f.label)}${f.type === 'select'
+          ? `<select data-cf="${f.key}">${f.options.map((o, i) => ((f.optionFlavor && f.optionFlavor[i] && f.optionFlavor[i] !== W.flavor) ? '' : `<option value="${esc(o)}">${esc(f.optionLabels ? f.optionLabels[i] : o)}</option>`)).join('')}</select>` : `<input type="text" data-cf="${f.key}" autocomplete="off">`}
+          <span class="small" data-cfh="${f.key}">${linkify(f.help || '')}</span></label>`).join('')}
+        <label>Port (${g.protocol}) <span class="muted small">— editable; standard is ${g.standardPort || g.defaultPort}${g.extraPorts ? '. The next port is used too' : ''}</span><input type="number" id="wPort" min="1" max="65535" value="${nextFreePort(g)}"></label>
         <label>Max players (up to ${g.maxPlayersLimit})<input type="number" id="wMax" min="1" max="${g.maxPlayersLimit}" value="${g.defaults.maxPlayers}"></label>
-        ${gid === 'minecraft' ? `<label>Memory (RAM)<select id="wMem">${[2048, 3072, 4096, 6144, 8192, 12288, 16384].map((m) => `<option value="${m}" ${m === (isPack() ? 6144 : 4096) ? 'selected' : ''}>${m / 1024} GB</option>`).join('')}</select></label>` : ''}
+        ${g.defaults.memoryMB ? `<label>Memory (RAM)<select id="wMem">${[2048, 3072, 4096, 6144, 8192, 12288, 16384].map((m) => `<option value="${m}" ${m === (isPack() ? 6144 : g.defaults.memoryMB) ? 'selected' : ''}>${m / 1024} GB</option>`).join('')}</select></label>` : ''}
         <label class="inline">Start when my PC boots<input type="checkbox" class="toggle" id="wBoot"></label>
         <label class="inline">Start right after installing<input type="checkbox" class="toggle" id="wStart" checked></label>
       </div>
       <div class="small muted" id="wVerNote" style="margin-top:10px"></div>
       ${gid === 'minecraft' ? `<label class="row" style="margin-top:14px;gap:8px"><input type="checkbox" id="wEula"> <span>I agree to the <a href="https://aka.ms/MinecraftEULA" target="_blank">Minecraft EULA</a> (required to run a Minecraft server)</span></label>` : ''}
-      <p class="muted small" style="margin-top:14px">The hub downloads the server${gid === 'minecraft' ? ', the right Java version' : ''} and sets it up in <code>${esc(S.hub.root || "")}\\servers</code>. You can watch progress in the server's Console.</p>
+      ${g.signIn ? `<div class="banner info" style="margin:14px 0 0">${esc(g.signIn)}</div>` : ''}
+      <p class="muted small" style="margin-top:14px">BSSU downloads the server${g.sizeNote ? ` (${esc(g.sizeNote)})` : ''}${gid === 'minecraft' ? ', the right Java version' : ''} and sets it up in <code>${esc(S.hub.root || "")}\\servers</code>. You can watch progress in the server's Console.</p>
     </div>
     <div class="dlgfoot"><button class="btn" id="wCancel">Cancel</button><button class="btn primary" id="wCreate">Create server</button></div>`;
   const loadVersions = async () => {
     const sel = $('#wVer'); sel.innerHTML = '<option>Loading…</option>'; sel.disabled = true;
     try {
       const r = await api(`/api/games/${gid}/versions?flavor=${W.flavor}`);
-      W.versions = r.versions;
+      W.versions = r.versions; $('#wVerL').hidden = r.versions.length === 1; if (r.versions.length === 1) { sel.innerHTML = `<option value="${esc(r.versions[0].id)}"></option>`; sel.disabled = false; return; }
       sel.innerHTML = W.versions.map((v, i) => `<option value="${esc(v.id)}">${esc(v.label)}${i === 0 ? ' (latest)' : ''}</option>`).join('');
       $('#wVerNote').innerHTML = r.offline
         ? `<span class="tag warn">Offline</span> Showing the version list saved ${esc(fmtDate(r.savedAt))}. Installing still needs internet.`
@@ -561,36 +596,28 @@ async function openWizard(gid) {
       }).catch((e) => { if (sel.isConnected) { sel.innerHTML = "<option value=''>Couldn't load versions</option>"; toast(e.message, true); } });
       return;
     }
-    const noKey = W.packSrc === 'curseforge' && !S.hub.hasCurseforgeKey;
-    box.innerHTML = `<h3>Modpack</h3><div class="subtabs">${[['modrinth', 'Modrinth'], ['curseforge', 'CurseForge']].map(([id, n]) => `<button class="btn ${W.packSrc === id ? 'active' : ''}" data-wsrc="${id}">${n}</button>`).join('')}</div>
-      ${noKey ? '<div class="banner">CurseForge needs your own free API key. Get one at <a href="https://console.curseforge.com/" target="_blank">console.curseforge.com</a>, then paste it in <a href="#/settings" id="wKey">Hub settings</a>.</div>'
-      : `<form class="row" id="wPackF"><input id="wPackQ" placeholder="Search modpacks…" style="flex:1" value="${esc(W.q)}"><button class="btn">Search</button></form><div class="itemgrid" id="wPackR" style="margin-top:10px;max-height:340px;overflow:auto;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))"></div>`}`;
+    if (!W.sources) { box.innerHTML = '<div class="muted">Loading…</div>'; api(`/api/modpacks/${gid}`).then((p) => { W.sources = p.sources.filter((x) => x.kind === 'search'); if (box.isConnected) drawPack(); }).catch((e) => { box.innerHTML = `<div class="banner">${esc(e.message)}</div>`; }); return; }
+    box.innerHTML = `<h3>Modpack</h3><div class="subtabs">${W.sources.map((x) => `<button class="btn ${W.packSrc === x.id ? 'active' : ''}" data-wsrc="${x.id}">${esc(x.name)}</button>`).join('')}</div><div id="wPackB"></div>`;
     $$('[data-wsrc]', box).forEach((b) => b.onclick = () => { W.packSrc = b.dataset.wsrc; drawPack(); });
-    if (noKey) { $('#wKey').onclick = () => dlg.close(); return; }
-    const run = async () => {
-      const out = $('#wPackR'); const src = W.packSrc; W.q = $('#wPackQ').value.trim(); const q = W.q; out.innerHTML = '<div class="muted">Searching…</div>';
-      try {
-        const res = await api(`/api/modpacks/${gid}/search?source=${src}&q=${encodeURIComponent(q)}`);
-        if (!out.isConnected || q !== W.q) return;
-        out.innerHTML = res.map((r, i) => `<div class="card item">${r.icon ? `<img src="${esc(r.icon)}" loading="lazy" alt="">` : '<div class="ph"></div>'}<div class="body"><b>${esc(r.name)}</b><div class="desc">${esc(r.description || '')}</div><div class="row small">${r.downloads != null ? `<span class="tag">${fmtNum(r.downloads)} downloads</span>` : ''}<span style="flex:1"></span><button type="button" class="btn sm primary" data-wpick="${i}">Select</button></div></div></div>`).join('') || '<div class="muted">No modpacks found.</div>';
-        $$('[data-wpick]', out).forEach((b) => b.onclick = () => { W.pack = res[b.dataset.wpick]; setName(W.pack.name); drawPack(); });
-      } catch (e) { if (out.isConnected) out.innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
-    };
-    $('#wPackF').onsubmit = (e) => { e.preventDefault(); run(); };
-    run();
+    browse($('#wPackB'), W.sources.find((x) => x.id === W.packSrc) || W.sources[0], { url: `/api/modpacks/${gid}/search`, what: 'modpacks', height: 340, keep: (W.keep[W.packSrc] = W.keep[W.packSrc] || {}), note: (n) => `MC ${n}`, label: () => ({ text: 'Select' }), pick: (r) => { W.pack = r; setName(r.name); drawPack(); } });
   };
   const draw = () => {
     $('#dlgBody').innerHTML = body();
     $$('[data-flavor]').forEach((o) => o.onclick = () => {
-      const keep = ['wName', 'wPort', 'wMax'].map((k) => [k, $('#' + k).value]); const on = ['wBoot', 'wStart', 'wEula'].map((k) => [k, $('#' + k) && $('#' + k).checked]);
+      const keep = ['wName', 'wPort', 'wMax'].map((k) => [k, $('#' + k).value]); const cf = $$('[data-cf]').map((x) => [x.dataset.cf, x.value]); const on = ['wBoot', 'wStart', 'wEula'].map((k) => [k, $('#' + k) && $('#' + k).checked]);
       W.flavor = o.dataset.flavor; draw(); keep.forEach(([k, v]) => $('#' + k).value = v); on.forEach(([k, v]) => { if ($('#' + k)) $('#' + k).checked = v; });
+      cf.forEach(([k, v]) => { const x = $(`[data-cf="${k}"]`); if (x && (x.tagName !== 'SELECT' || [...x.options].some((o2) => o2.value === v))) x.value = v; }); fieldHelp();
     });
+    // The line under a choice says what it is, and picking a game mode fills in how many players it's made for.
+    const fieldHelp = () => $$('[data-cf]').forEach((x) => { const f = g.createFields.find((y) => y.key === x.dataset.cf); if (f.optionHelp) $(`[data-cfh="${f.key}"]`).textContent = f.optionHelp[f.options.indexOf(x.value)] || ''; });
+    $$('select[data-cf]').forEach((x) => x.onchange = () => { fieldHelp(); const f = g.createFields.find((y) => y.key === x.dataset.cf); const n = f.optionPlayers && f.optionPlayers[f.options.indexOf(x.value)]; if (n) $('#wMax').value = n; }); fieldHelp();
     $('#wClose').onclick = $('#wCancel').onclick = () => dlg.close();
     $('#wCreate').onclick = act(async () => {
       if (gid === 'minecraft' && !$('#wEula').checked) throw new Error('Tick the box to agree to the Minecraft EULA first.');
       if (isPack() && !(W.pack && $('#wPackVer') && $('#wPackVer').value)) throw new Error('Pick a modpack and version first.');
       const b = { game: gid, flavor: W.flavor, version: isPack() ? undefined : $('#wVer').value, name: $('#wName').value.trim(), port: Number($('#wPort').value), maxPlayers: Number($('#wMax').value),
         autoStart: $('#wBoot').checked, startAfterInstall: $('#wStart').checked, memoryMB: $('#wMem') ? Number($('#wMem').value) : undefined, eulaAccepted: gid === 'minecraft' ? $('#wEula').checked : undefined };
+      b.options = Object.fromEntries($$('[data-cf]').map((x) => [x.dataset.cf, x.value.trim()]));
       $('#wCreate').disabled = true; $('#wCreate').textContent = 'Creating…';
       let i;
       try {
@@ -605,9 +632,11 @@ async function openWizard(gid) {
   draw(); dlg.showModal();
 }
 function nextFreePort(g) {
-  const used = new Set(S.instances.filter((i) => i.protocol === g.protocol || i.game === g.id).map((i) => i.port));
-  let p = g.defaultPort; while (used.has(p)) p++; return p;
+  const used = new Set(S.instances.filter((i) => i.protocol === g.protocol || i.game === g.id).flatMap((i) => Array.from({ length: i.portSpan || 1 }, (_, n) => i.port + n)));
+  let p = g.defaultPort; while (Array.from({ length: g.portSpan || 1 }, (_, n) => p + n).some((x) => used.has(x))) p++; return p;
 }
+// Text with its web addresses made clickable.
+const linkify = (t) => esc(t).replace(/(https:\/\/)?((?:[\w-]+\.)+(?:com|net|org|gg)\/[^\s<,]*[\w/=])/g, '<a href="https://$2" target="_blank">$2</a>');
 
 // ---------------------------------------------------------------- server page
 const TABS = [['overview', 'Overview'], ['console', 'Console'], ['worlds', 'Worlds'], ['content', 'Mods'], ['settings', 'Settings'], ['players', 'Players'], ['files', 'Files'], ['backups', 'Backups'], ['options', 'Options']];
@@ -620,7 +649,7 @@ async function renderServer(id, tab) {
     <div class="row between">
       <div class="row">${gicon(s.game, true)}<div><h1>${esc(s.name)}</h1>
         <div class="row small muted" style="margin-top:3px"><span class="big-status"><span class="dot ${stateOf(id)}" data-live-dot="${id}"></span><span data-live-state="${id}">${cap(stateOf(id))}</span></span>
-        · ${esc(s.flavorName)} ${esc(s.version && s.version !== 'latest' ? s.version : '')} · port ${s.port} (${s.protocol})</div></div></div>
+        · ${s.flavorName === g.name ? '' : esc(s.flavorName) + ' '}${esc(s.version && s.version !== 'latest' ? s.version : '')}${s.flavorName === g.name && (!s.version || s.version === 'latest') ? '' : ' · '}port ${s.port} (${s.protocol})</div></div></div>
       <div class="row">
         <label class="row small muted" title="Start this server automatically when Windows starts (not when you open or refresh the app)">Start when PC starts <input type="checkbox" class="toggle" id="bootT" ${s.autoStart ? 'checked' : ''}></label>
         <div class="ctrl" data-ctrl="${id}">${controlButtons(s)}</div>
@@ -628,8 +657,9 @@ async function renderServer(id, tab) {
         <button class="btn danger" id="delBtn" title="Delete this server">Delete</button>
       </div>
     </div>
-    <div class="tabs">${TABS.map(([t, l]) => `<a href="#/s/${id}/${t}" class="${t === tab ? 'active' : ''}">${t === 'content' ? esc(s.contentLabel || l) : l}</a>`).join('')}</div>
-    <div id="tab"></div>`;
+    <div class="tabs">${TABS.map(([t, l]) => `<a href="#/s/${id}/${t}" class="${t === tab ? 'active' : ''}">${t === 'content' ? esc(s.contentLabel || l) : t === 'worlds' && s.worldsUi ? esc(s.worldsUi.tab) : l}</a>`).join('')}</div>
+    <div id="notice"></div><div id="tab"></div>`;
+  drawNotice();
   $('#bootT').onchange = async (e) => { const on = e.target.checked; try { await api(`/api/i/${id}/options`, { autoStart: on }); await refreshInstances(); toast(on ? 'Will start when your PC starts.' : 'Won\'t start when your PC starts.'); } catch (err) { e.target.checked = !on; toast(err.message, true); } };
   $('#updBtn').onclick = act(async () => {
     if (stateOf(id) !== 'stopped') throw new Error(`Stop the server first, then update its ${g.name} files.`);
@@ -639,7 +669,7 @@ async function renderServer(id, tab) {
   main.querySelector('.row.between').dataset.srv = id;   // right-click on the header shows the server menu too
   bindCommon();
   const fn = { overview: tabOverview, console: tabConsole, worlds: tabWorlds, content: tabContent, settings: tabSettings, players: tabPlayers, files: tabFiles, backups: tabBackups, options: tabOptions }[tab] || tabOverview;
-  try { await fn(s, $('#tab')); } catch (e) { $('#tab').innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
+  const box = $('#tab'); try { await fn(s, box); } catch (e) { if (box.isConnected) box.innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
   updateLive();
 }
 
@@ -719,10 +749,10 @@ async function tabOverview(s, el) {
   const net = S.hub.network || 'portforward';
   const fwd = (S.hub.forwardedPorts || []).includes(Number(s.port));
   $('#connect').innerHTML = `On this PC or your home network: ${(ips.length ? ips : S.hub.lanIps || []).map((ip) => `<code>${ip}:${s.port}</code>`).join(' ')} · <a href="#/s/${s.id}/options">change port</a><br>` + (
-    net === 'playit' ? `Friends over the internet: through your <b>playit.gg</b> tunnel. On <a href="https://playit.gg/account/tunnels" target="_blank">playit.gg → Tunnels</a> add a tunnel for <b>${s.protocol} ${s.port}</b> (type: ${s.game === 'minecraft' ? 'Minecraft Java' : s.protocol === 'UDP' ? 'UDP' : 'TCP'}), then give friends the address it shows. <a href="#/settings">Tunnel status →</a>`
+    net === 'playit' ? `Friends over the internet: through your <b>playit.gg</b> tunnel. On <a href="https://playit.gg/account/tunnels" target="_blank">playit.gg → Tunnels</a> add a tunnel for <b>${portText(s)}</b> (type: ${s.game === 'minecraft' ? 'Minecraft Java' : s.protocol === 'UDP' ? 'UDP' : 'TCP'}), then give friends the address it shows. <a href="#/settings">Tunnel status →</a>`
     : net === 'lan' ? `Internet play is off (home network only). Change it in <a href="#/settings">Hub settings → Network</a>.`
-    : `Friends over the internet: <code>${esc(S.hub.noipHost || S.hub.publicIp || '<your public IP>')}:${s.port}</code>${S.hub.noipHost ? ' <span class="tag">No-IP</span>' : ''} ${fwd ? '<span class="tag">port marked as forwarded</span>' : `— <b>port ${s.port} isn't in your forwarded list.</b> Forward <b>${s.protocol} ${s.port}</b> on your router to ${esc(ips[0] || 'this PC')}, or switch to playit.gg in <a href="#/settings">Hub settings</a>.`}<br>
-       Also allow it in Windows Firewall (admin PowerShell): <code>New-NetFirewallRule -DisplayName "${esc(s.name)}" -Direction Inbound -Protocol ${s.protocol} -LocalPort ${s.port} -Action Allow</code>`);
+    : `Friends over the internet: <code>${esc(S.hub.noipHost || S.hub.publicIp || '<your public IP>')}:${s.port}</code>${S.hub.noipHost ? ' <span class="tag">No-IP</span>' : ''} ${fwd ? '<span class="tag">port marked as forwarded</span>' : `— <b>port ${s.port} isn't in your forwarded list.</b> Forward <b>${portText(s)}</b> on your router to ${esc(ips[0] || 'this PC')}, or switch to playit.gg in <a href="#/settings">Hub settings</a>.`}<br>
+       Also allow it in Windows Firewall (admin PowerShell): <code>New-NetFirewallRule -DisplayName "${esc(s.name)}" -Direction Inbound -Protocol ${s.protocol} -LocalPort ${portsOf(s).join(',')} -Action Allow</code>`);
   drawShare(s, $('#share'));
   const log = await api(`/api/i/${s.id}/log`); S.logs[s.id] = log;
   $('#mini').textContent = log.slice(-14).map((e) => e.line).join('\n');
@@ -762,7 +792,7 @@ async function drawSettingsForm(s, el, quickOnly) {
     const row = (f) => `<div class="setrow" data-row="${esc((f.key + ' ' + f.label + ' ' + (f.help || '')).toLowerCase())}"><label title="${esc(f.key)}">${esc(f.label)}${f.help ? `<div class="muted small">${esc(f.help)}</div>` : ''}</label><div>${fieldHtml(f)}${rangeHtml(f)}</div></div>`;
     const groups = [...new Set(fields.map((f) => f.group).filter(Boolean))]; const rest = list.filter((f) => !f.group);
     // Grouped settings keep the order the server sends them in.
-    el.innerHTML = groups.map((g) => `<h3 style="margin:4px 0 8px">${esc(g)}</h3>${fields.filter((f) => f.group === g).map(row).join('')}`).join('') + (groups.length ? '<h3 style="margin:22px 0 8px">Everything else</h3>' : '') + rest.map(row).join('');
+    el.innerHTML = groups.map((g) => `<h3 style="margin:4px 0 8px">${esc(g)}</h3>${fields.filter((f) => f.group === g).map(row).join('')}`).join('') + (groups.length && rest.length ? '<h3 style="margin:22px 0 8px">Everything else</h3>' : '') + rest.map(row).join('');
   }
   $$('[data-range]', el).forEach((n) => {
     const f = fields.find((x) => x.key === n.dataset.range); const i = $$('[data-k]', el).find((x) => x.dataset.k === f.key);
@@ -831,7 +861,8 @@ function appendLog(e) {
   const c = $('#console'); if (!c) { const m = $('#mini'); if (m) { m.textContent = (S.logs[e.inst] || []).slice(-14).map((x) => x.line).join('\n'); m.scrollTop = m.scrollHeight; } return; }
   const stick = c.scrollTop + c.clientHeight >= c.scrollHeight - 40;
   const d = document.createElement('div'); d.className = e.kind;
-  d.innerHTML = `<span class="ts">${new Date(e.t).toLocaleTimeString()}</span>${esc(e.line)}`;
+  // Only Hytale's own sign-in links are clickable here: players can write anything else into a console.
+  d.innerHTML = `<span class="ts">${new Date(e.t).toLocaleTimeString()}</span>${esc(e.line).replace(/https:\/\/(?:[\w-]+\.)*hytale\.com\/[^\s<"']*/g, '<a href="$&" target="_blank">$&</a>')}`;
   c.append(d); while (c.childNodes.length > 3000) c.firstChild.remove();
   if (stick) c.scrollTop = c.scrollHeight;
 }
@@ -860,42 +891,45 @@ async function tabConsole(s, el) {
 // ---- worlds
 async function tabWorlds(s, el) {
   const worlds = await api(`/api/i/${s.id}/worlds`);
+  const ui = s.worldsUi || { one: 'world', add: '+ New world', title: 'New world', ok: 'Create world', note: 'The server plays the <b>active</b> world. Switching or creating takes effect on the next restart.', hint: 'The new world becomes the active world and is generated the next time the server starts. Your current world is kept.', empty: 'No worlds yet — one is created when the server first starts.' };
   el.innerHTML = `
-    <div class="row between" style="margin-bottom:12px"><div class="muted small">The server plays the <b>active</b> world. Switching or creating takes effect on the next restart.</div>
-      <button class="btn primary" id="newW">+ New world</button></div>
-    <div class="card" style="padding:4px 10px"><table><thead><tr><th>World</th><th>Size</th><th>Last saved</th><th></th></tr></thead><tbody>
-    ${worlds.map((w) => `<tr><td><b>${esc(w.name)}</b> ${w.active ? '<span class="tag on">Active</span>' : ''} ${w.pending ? '<span class="tag warn">Created on next start</span>' : ''}${w.name !== w.id ? `<div class="muted small">${esc(w.id)}</div>` : ''}</td>
+    <div class="row between" style="margin-bottom:12px"><div class="muted small">${ui.note}</div>
+      ${ui.add ? `<button class="btn primary" id="newW">${esc(ui.add)}</button>` : ''}</div>
+    <div class="card" style="padding:4px 10px"><table><thead><tr><th>${cap(ui.one)}</th><th>Size</th><th>Last saved</th><th></th></tr></thead><tbody>
+    ${worlds.map((w) => `<tr><td><b>${esc(w.name)}</b> ${w.active ? '<span class="tag on">Active</span>' : ''} ${w.pending ? '<span class="tag warn">Created on next start</span>' : ''}${w.name !== w.id && !s.worldsUi ? `<div class="muted small">${esc(w.id)}</div>` : ''}${w.item ? `<div class="muted small">${esc(w.item)}</div>` : ''}${w.workshop ? ' <span class="tag">Workshop</span>' : ''}</td>
       <td>${w.size ? fmtBytes(w.size) : '–'}</td><td class="muted small">${fmtDate(w.modified)}</td>
       <td style="text-align:right;white-space:nowrap">${w.active ? '' : `<button class="btn sm" data-wact="${esc(w.id)}">Make active</button> `}
         ${s.game === 'palworld' ? `<button class="btn sm" data-wren="${esc(w.id)}">Rename</button> ` : ''}
-        ${w.active ? '' : `<button class="btn sm danger" data-wdel="${esc(w.id)}">Delete</button>`}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No worlds yet — one is created when the server first starts.</td></tr>'}
+        ${w.active || w.fixed ? '' : `<button class="btn sm danger" data-wdel="${esc(w.id)}">Delete</button>`}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${esc(ui.empty)}</td></tr>`}
     </tbody></table></div>`;
   const re = () => tabWorlds(s, el);
-  $$('[data-wact]').forEach((b) => b.onclick = act(async () => { await api(`/api/i/${s.id}/worlds/activate`, { id: b.dataset.wact }); re(); }, stateOf(s.id) === 'running' ? 'Active world changed — restart the server to load it.' : 'Active world changed.'));
-  $$('[data-wdel]').forEach((b) => b.onclick = act(async () => { if (!await ask('Delete this world?\n\nA copy is kept in Backups.', { yes: 'Delete', danger: true })) return; await api(`/api/i/${s.id}/worlds/delete`, { id: b.dataset.wdel }); re(); }));
+  $$('[data-wact]').forEach((b) => b.onclick = act(async () => { const r = await api(`/api/i/${s.id}/worlds/activate`, { id: b.dataset.wact }); re(); return `${cap(ui.one)} changed${r && r.live ? ' on the server.' : stateOf(s.id) === 'running' ? '. Restart the server to load it.' : '.'}`; }, (m) => m));
+  $$('[data-wdel]').forEach((b) => b.onclick = act(async () => { const ws = (worlds.find((w) => w.id === b.dataset.wdel) || {}).workshop; if (!await ask(ws ? `Remove this ${ui.one}?` : `Delete this ${ui.one}?\n\nA copy is kept in Backups.`, { yes: 'Delete', danger: true })) return; await api(`/api/i/${s.id}/worlds/delete`, { id: b.dataset.wdel }); re(); }));
   $$('[data-wren]').forEach((b) => b.onclick = act(async () => { const n = await ask('New name for this world', { input: '', yes: 'Rename' }); if (!n || !n.trim()) return; await api(`/api/i/${s.id}/worlds/rename`, { id: b.dataset.wren, name: n }); re(); }));
-  $('#newW').onclick = () => {
-    $('#dlgBody').innerHTML = `<div class="dlghead"><h2 style="margin:0">New world</h2><button class="btn sm" id="xw">✕</button></div>
+  if (ui.add) $('#newW').onclick = () => {
+    $('#dlgBody').innerHTML = `<div class="dlghead"><h2 style="margin:0">${esc(ui.title)}</h2><button class="btn sm" id="xw">✕</button></div>
       <div class="dlgbody"><div class="form">${(s.worldFields || []).map((f) => `<label>${esc(f.label)}${f.type === 'select'
         ? `<select data-wf="${f.key}">${f.options.map((o, i) => `<option value="${esc(o)}">${esc(f.optionLabels ? f.optionLabels[i] : o)}</option>`).join('')}</select>`
         : `<input type="text" data-wf="${f.key}">`}</label>`).join('')}</div>
-      <p class="muted small">The new world becomes the active world and is generated the next time the server starts. Your current world is kept.</p></div>
-      <div class="dlgfoot"><button class="btn" id="cw">Cancel</button><button class="btn primary" id="okw">Create world</button></div>`;
+      <p class="muted small">${esc(ui.hint)}</p></div>
+      <div class="dlgfoot"><button class="btn" id="cw">Cancel</button><button class="btn primary" id="okw">${esc(ui.ok)}</button></div>`;
     const dlg = $('#dlg'); dlg.showModal();
     $('#xw').onclick = $('#cw').onclick = () => dlg.close();
     $('#okw').onclick = act(async () => {
       const b = {}; $$('[data-wf]').forEach((i) => b[i.dataset.wf] = i.value.trim());
       const r = await api(`/api/i/${s.id}/worlds/create`, b); dlg.close(); re();
-      if (stateOf(s.id) === 'running' && await ask('Restart the server now?\n\nThe new world is made the next time the server starts. Anyone playing will be disconnected.', { yes: 'Restart' })) await api(`/api/i/${s.id}/restart`, {});
-      return r;
-    }, 'World created.');
+      const now = r && r.note && !/next time the server starts/.test(r.note); // a map the running server can already use
+      if (!now && stateOf(s.id) === 'running' && await ask(`Restart the server now?\n\nThe new ${ui.one} is made the next time the server starts. Anyone playing will be disconnected.`, { yes: 'Restart' })) await api(`/api/i/${s.id}/restart`, {});
+      return `${now ? 'Map added. ' : `${cap(ui.one)} created. `}${(r && r.note) || ''}`;
+    }, (m) => m);
   };
 }
 
 // ---- mods / plugins
 async function tabContent(s, el, sub) {
   const data = await api(`/api/i/${s.id}/content`);
-  sub = sub || (data.items.length ? 'installed' : (data.sources[0] ? 'src:' + data.sources[0].id : 'add'));
+  const canAdd = s.accept && !(data.banner && !data.sources.length) && s.flavor !== 'vanilla' || (['cs2', 'tf2'].includes(s.game) && s.accept);
+  sub = sub || (data.items.length ? 'installed' : (data.sources[0] ? 'src:' + data.sources[0].id : canAdd ? 'add' : 'installed'));
   el.innerHTML = `
     ${data.banner ? `<div class="banner">${esc(data.banner)}</div>` : ''}
     ${(data.blocked || []).length ? `<div class="card" style="margin-bottom:14px"><div class="row between"><b>${data.blocked.length} to download by hand</b><div class="row"><button class="btn primary" id="blkFind">Check my Downloads folder</button><button class="btn" id="blkHide">Skip these</button></div></div>
@@ -903,8 +937,7 @@ async function tabContent(s, el, sub) {
       <table>${data.blocked.map((b) => `<tr><td><b>${esc(b.name)}</b><div class="muted small">${esc(b.fileName)}</div></td><td style="text-align:right"><a class="btn sm" href="${esc(b.download)}" target="_blank">Download page</a></td></tr>`).join('')}</table></div>` : ''}
     <div class="subtabs"><button class="btn ${sub === 'installed' ? 'active' : ''}" data-sub="installed">Installed (${data.items.length})</button>
       ${data.sources.map((src) => `<button class="btn ${sub === 'src:' + src.id ? 'active' : ''}" data-sub="src:${src.id}">${esc(src.name)}</button>`).join('')}
-      ${s.accept && !(s.game === 'minecraft' && s.flavor === 'vanilla') && !(s.game === 'terraria' && s.flavor === 'vanilla') ? `<button class="btn ${sub === 'add' ? 'active' : ''}" data-sub="add">Add from file / link</button>
-        <button class="btn" id="packIn">Import modpack</button>` : ''}</div>
+      ${canAdd ? `<button class="btn ${sub === 'add' ? 'active' : ''}" data-sub="add">Add from file / link</button>${s.canImport ? '<button class="btn" id="packIn">Import modpack</button>' : ''}` : ''}</div>
     <div id="sub"></div>`;
   $$('[data-sub]').forEach((b) => b.onclick = () => tabContent(s, el, b.dataset.sub));
   if ($('#blkFind')) {
@@ -918,12 +951,12 @@ async function tabContent(s, el, sub) {
   const box = $('#sub');
   if (sub === 'installed') {
     box.innerHTML = data.items.length ? `<div class="itemgrid">${data.items.map((it) => `
-      <div class="card item">${it.icon ? `<img src="${esc(it.icon)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
+      <div class="card item">${it.icon ? `<img src="${esc(it.icon)}" alt="" loading="lazy">` : `<div class="ph">${esc((it.name||'?').trim()[0].toUpperCase())}</div>`}
         <div class="body"><div class="row between"><b>${esc(it.name)}</b><input type="checkbox" class="toggle" data-tog="${esc(it.id)}" ${it.enabled ? 'checked' : ''} title="Enable / disable"></div>
           <div class="desc">${esc(it.description || '')}</div>
           <div class="row small"><span class="tag ${it.enabled ? 'on' : 'off'}">${it.enabled ? 'Enabled' : 'Disabled'}</span><span class="tag">${esc(it.source)}</span>${it.version ? `<span class="tag">${esc(String(it.version).slice(0, 24))}</span>` : ''}
             <span style="flex:1"></span>${it.url ? `<a href="${esc(it.url)}" target="_blank" class="muted small">page</a>` : ''}
-            <button class="btn sm" data-cfg="${esc(it.id)}">Configure</button><button class="btn sm danger" data-rm="${esc(it.id)}">Remove</button></div></div></div>`).join('')}</div>`
+            ${it.kind === 'map' || s.game === 'zomboid' ? '' : `<button class="btn sm" data-cfg="${esc(it.id)}">Configure</button>`}<button class="btn sm danger" data-rm="${esc(it.id)}">Remove</button></div></div></div>`).join('')}</div>`
       : `<div class="card empty">Nothing installed yet. ${data.sources.length ? 'Pick a site above to browse and install in one click.' : ''}</div>`;
     if (data.untracked.length) box.innerHTML += `<h3 style="margin-top:20px">Also in the server folder (added by hand)</h3><div class="card" style="padding:4px 10px"><table>${data.untracked.map((u) => `<tr><td class="small">${esc(u)}</td></tr>`).join('')}</table></div>`;
     $$('[data-tog]').forEach((t) => t.onchange = act(async () => { await api(`/api/i/${s.id}/content/toggle`, { id: t.dataset.tog, enabled: t.checked }); tabContent(s, el, 'installed'); restartHint(s); }));
@@ -931,38 +964,19 @@ async function tabContent(s, el, sub) {
     $$('[data-cfg]').forEach((b) => b.onclick = () => openConfig(s, data.items.find((x) => x.id === b.dataset.cfg)));
   } else if (sub.startsWith('src:')) {
     const src = data.sources.find((x) => 'src:' + x.id === sub);
-    box.innerHTML = `<div class="row" style="margin-bottom:12px"><form id="sf" class="row" style="flex:1"><input id="sq" placeholder="Search ${esc(src.name)}${src.id === 'workshop' ? ' or paste a Workshop link' : ''}…" style="flex:1;max-width:420px"><button class="btn">Search</button></form><span class="muted small">${esc(src.description)}</span></div>
-      ${src.needsKey ? `<div class="banner">CurseForge needs a free API key. Get one at <a href="https://console.curseforge.com/" target="_blank">console.curseforge.com</a>, then paste it in <a href="#/settings">Hub settings</a>.</div>` : ''}
-      ${src.id === 'github' ? `<div class="card muted">Paste a TShock plugin download link (.dll or .zip) under <b>Add from file / link</b>, or drop the file there.</div>` : '<div class="itemgrid" id="res"><div class="muted">Loading…</div></div>'}`;
-    if (src.id === 'github' || src.needsKey) return;
-    const installed = new Set(data.items.map((x) => x.id));
-    const search = async () => {
-      $('#res').innerHTML = '<div class="muted">Searching…</div>';
-      try {
-        const res = await api(`/api/i/${s.id}/content/search?source=${src.id}&q=${encodeURIComponent($('#sq').value.trim())}`);
-        $('#res').innerHTML = res.map((r, ix) => {
-          const has = [...installed].some((id) => id.endsWith(r.id.toLowerCase()) || id.endsWith(String(r.id)));
-          return `<div class="card item">${r.icon ? `<img src="${esc(r.icon)}" alt="" loading="lazy">` : '<div class="ph"></div>'}
-            <div class="body"><div class="row between"><b>${esc(r.name)}</b>${r.author ? `<span class="muted small">by ${esc(r.author)}</span>` : ''}</div>
-              <div class="desc">${esc(r.description || '')}</div>
-              <div class="row small">${r.downloads != null ? `<span class="tag">${fmtNum(r.downloads)} ${src.id === 'workshop' ? 'subs' : 'downloads'}</span>` : ''}${r.note ? `<span class="tag warn">${esc(r.note)}</span>` : ''}
-                <span style="flex:1"></span>${r.url ? `<a href="${esc(r.url)}" target="_blank" class="muted small">page</a>` : ''}
-                <button class="btn sm ${has ? '' : 'primary'}" data-inst="${ix}">${has ? 'Reinstall' : 'Install'}</button></div></div></div>`;
-        }).join('') || '<div class="muted">No results. Try another search.</div>';
-        $$('[data-inst]').forEach((b) => b.onclick = act(async () => {
-          const item = res[b.dataset.inst]; b.disabled = true; b.textContent = 'Installing…';
-          try { await api(`/api/i/${s.id}/content/install`, { source: src.id, item }); b.textContent = 'Installed ✓'; restartHint(s); return `Installed ${item.name}`; }
-          catch (e) { b.disabled = false; b.textContent = 'Install'; if (/only allows downloads from CurseForge/.test(e.message)) tabContent(s, el, sub); throw e; }
-        }, (m) => m));
-      } catch (e) { $('#res').innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
-    };
-    $('#sf').onsubmit = (e) => { e.preventDefault(); search(); };
-    search();
+    const have = data.items.map((x) => x.id.toLowerCase()); const has = (r) => have.some((id) => id.endsWith(String(r.id).toLowerCase()) || (r.repo && id === `gh-${r.repo.replace('/', '-')}`.toLowerCase()));
+    const K = (BROWSED[s.id] = BROWSED[s.id] || {});
+    browse(box, src, { url: `/api/i/${s.id}/content/search`, what: String(s.contentLabel || 'mods').toLowerCase(), keep: (K[src.id] = K[src.id] || {}), label: (r) => (has(r) ? { text: 'Reinstall', dim: true } : { text: 'Install' }),
+      pick: act(async (item, b) => {
+        b.disabled = true; b.textContent = 'Installing…';
+        try { await api(`/api/i/${s.id}/content/install`, { source: src.id, item }); b.textContent = 'Installed ✓'; restartHint(s); return `Installed ${item.name}`; }
+        catch (e) { b.disabled = false; b.textContent = 'Install'; if (/only allows downloads from CurseForge/.test(e.message)) tabContent(s, el, sub); throw e; }
+      }, (m) => m) });
   } else {
     box.innerHTML = `<div class="drop" id="drop"><div style="font-size:16px;margin-bottom:6px">Drop files here (${esc(s.accept)})</div>
         <div class="small">Downloaded something from a mod site? Drop it in and the hub puts it in the right folder.</div>
         <div style="margin-top:12px"><input type="file" id="fileI" accept="${esc(s.accept)}" multiple></div></div>
-      <div class="card" style="margin-top:14px"><h3>Install from a direct download link</h3><form class="row" id="urlF"><input id="urlI" placeholder="https://…/file${s.game === 'minecraft' ? '.jar' : '.zip'}" style="flex:1;min-width:300px"><button class="btn primary">Install</button></form></div>`;
+      <div class="card" style="margin-top:14px"><h3>Install from a direct download link</h3><form class="row" id="urlF"><input id="urlI" placeholder="https://…/file${esc(s.accept.split(',')[0])}" style="flex:1;min-width:300px"><button class="btn primary">Install</button></form></div>`;
     const up = async (f) => {
       toast(`Installing ${f.name}…`);
       const r = await fetch(`/api/i/${s.id}/content/upload`, { method: 'POST', headers: { 'X-Filename': encodeURIComponent(f.name) }, body: f });
@@ -975,20 +989,69 @@ async function tabContent(s, el, sub) {
     $('#urlF').onsubmit = act(async (e) => { e.preventDefault(); await api(`/api/i/${s.id}/content/install-url`, { url: $('#urlI').value.trim() }); tabContent(s, el, 'installed'); restartHint(s); }, 'Installed');
   }
 }
-function restartHint(s) { if (stateOf(s.id) === 'running') toast('Restart the server to apply changes.'); }
+const BROWSED = {}; // what was searched for on each server's mod pages, so switching tabs doesn't lose it
+function restartHint(s) { if (stateOf(s.id) === 'running' && !s.liveContent) toast('Restart the server to apply changes.'); }
+
+// ---- config files as a form. Works for JSON (every Rust plugin, many others); anything else is edited as text.
+// Not used when the file holds numbers too long for JavaScript (such as Steam IDs without quotes): saving would change them.
+function parseConfig(file, text) {
+  if (!/\.json$/i.test(file) || /[:[,]\s*-?\d{16,}/.test(text)) return null;
+  try { const v = JSON.parse(text.replace(/^\uFEFF/, '')); return v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length ? v : null; } catch { return null; }
+}
+// "GlobalStackMultiplier" reads better as "Global stack multiplier". Names that already have spaces, dots or dashes stay as they are.
+const nice = (k) => (/^[A-Za-z][A-Za-z0-9_]*$/.test(k) && /[a-z]/.test(k) ? k.replace(/_/g, ' ').replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/ ([A-Z])(?=[a-z])/g, (m, c) => ' ' + c.toLowerCase()).replace(/^./, (c) => c.toUpperCase()) : k);
+function configForm(box, data) {
+  const fields = []; const plain = (a) => a.every((x) => x === null || typeof x !== 'object'); let n = 0;
+  const rows = (o, where) => { let own = '', groups = '';
+    for (const [k, v] of Object.entries(o)) {
+      const p = [...where, k]; if (++n > 4000) return own + groups;
+      if (v && typeof v === 'object' && !Array.isArray(v)) { if (Object.keys(v).length) groups += `<div class="cfgroup"><h3 title="${esc(k)}">${esc(nice(k))}</h3>${rows(v, p)}</div>`; continue; }
+      const i = fields.push({ p, v }) - 1; const id = `cf${i}`;
+      const input = typeof v === 'boolean' ? `<input type="checkbox" class="toggle" id="${id}" data-fi="${i}" ${v ? 'checked' : ''}>` : typeof v === 'number' ? `<input type="number" step="any" id="${id}" data-fi="${i}" value="${v}">`
+        : Array.isArray(v) ? (plain(v) ? `<textarea id="${id}" data-fi="${i}" rows="${Math.min(8, Math.max(2, v.length + 1))}" spellcheck="false">${esc(v.join('\n'))}</textarea><div class="muted small">One per line</div>` : `<textarea id="${id}" data-fi="${i}" data-json rows="6" spellcheck="false">${esc(JSON.stringify(v, null, 2))}</textarea>`)
+        : `<input type="text" id="${id}" data-fi="${i}" value="${esc(v ?? '')}" autocomplete="off">`;
+      own += `<div class="setrow" data-cfrow="${esc((p.join(' ') + ' ' + nice(k)).toLowerCase())}"><label for="${id}" title="${esc(k)}">${esc(nice(k))}</label><div>${input}</div></div>`;
+    }
+    return own + groups; };
+  const html = rows(data, []); if (n > 4000) return null;
+  box.innerHTML = (fields.length > 15 ? '<input id="cfFind" placeholder="Find a setting…" style="width:260px;margin-bottom:8px">' : '') + html;
+  if ($('#cfFind', box)) $('#cfFind', box).oninput = (e) => {
+    const q = e.target.value.trim().toLowerCase(); $$('[data-cfrow]', box).forEach((x) => { x.hidden = !x.dataset.cfrow.includes(q); });
+    $$('.cfgroup', box).forEach((g) => { g.hidden = !g.querySelector('[data-cfrow]:not([hidden])'); });
+  };
+  // Gives the file's text back with the changed values in it, keeping each value's own kind (number, text, list).
+  return () => {
+    const out = JSON.parse(JSON.stringify(data));
+    $$('[data-fi]', box).forEach((i) => {
+      const { p, v } = fields[i.dataset.fi]; let to; const name = p[p.length - 1];
+      if (typeof v === 'boolean') to = i.checked; else if (typeof v === 'number') { to = Number(i.value); if (i.value === '' || !Number.isFinite(to)) { i.focus(); throw new Error(`${name}: type a number.`); } }
+      else if (i.dataset.json !== undefined) { try { to = JSON.parse(i.value); } catch { i.focus(); throw new Error(`${name}: the list isn't written correctly.`); } }
+      else if (Array.isArray(v)) { const num = v.length && v.every((x) => typeof x === 'number'); to = i.value.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => (num && Number.isFinite(Number(x)) ? Number(x) : x)); }
+      else to = v === null && i.value === '' ? null : i.value;
+      let o = out; for (const k of p.slice(0, -1)) o = o[k]; o[name] = to;
+    });
+    return JSON.stringify(out, null, 2);
+  };
+}
 async function openConfig(s, item) {
   const dlg = $('#dlg');
   const files = item.configFiles || [];
-  $('#dlgBody').innerHTML = `<div class="dlghead"><div><b>Configure ${esc(item.name)}</b><div class="muted small" id="cfName"></div></div><div class="row">
-      ${files.length ? `<select id="cfSel" style="max-width:340px">${files.map((f) => `<option>${esc(f)}</option>`).join('')}</select><button class="btn primary" id="cfSave">Save</button>` : ''}<button class="btn" id="cfX">Close</button></div></div>
-    <div class="dlgbody">${files.length ? '<textarea class="editor" id="cfText" spellcheck="false"></textarea>' : `<div class="empty">No config files found for this yet.<br><br>Many ${s.game === 'minecraft' ? 'mods and plugins' : 'mods'} create their config the first time the server starts with them — start the server once, then come back.<br>You can also browse every file in the <a href="#/s/${s.id}/files" id="toFiles">Files</a> tab.</div>`}</div>`;
+  $('#dlgBody').innerHTML = `<div class="dlghead"><div><b>Configure ${esc(item.name)}</b></div><div class="row" style="flex-wrap:nowrap">
+      ${files.length ? `<select id="cfSel" title="File" style="width:230px">${files.map((f) => `<option value="${esc(f)}">${esc(f.split(/[\\/]/).slice(-2).join(' / '))}</option>`).join('')}</select><button class="btn" id="cfMode" hidden>Edit as text</button><button class="btn primary" id="cfSave">Save</button>` : ''}<button class="btn" id="cfX">Close</button></div></div>
+    <div class="dlgbody">${files.length ? '<div id="cfForm" hidden></div><textarea class="editor" id="cfText" spellcheck="false"></textarea>' : `<div class="empty">No config files found for this yet.<br><br>Many ${s.game === 'minecraft' ? 'mods and plugins' : 'mods'} create their config the first time the server starts with them — start the server once, then come back.<br>You can also browse every file in the <a href="#/s/${s.id}/files" id="toFiles">Files</a> tab.</div>`}</div>`;
   dlg.showModal();
   $('#cfX').onclick = () => dlg.close();
   if ($('#toFiles')) $('#toFiles').onclick = () => dlg.close();
   if (!files.length) return;
-  const load = async () => { const f = $('#cfSel').value; $('#cfName').textContent = f; const r = await api(`/api/i/${s.id}/content-file?item=${encodeURIComponent(item.id)}&file=${encodeURIComponent(f)}`).catch((e) => ({ content: e.message })); $('#cfText').value = r.content; };
+  let text = null; // gives the form's content as text while the form is showing
+  const show = (form) => {
+    const f = $('#cfSel').value; const data = parseConfig(f, $('#cfText').value); text = form && data ? configForm($('#cfForm'), data) : null;
+    $('#cfForm').hidden = !text; $('#cfText').hidden = !!text; $('#cfMode').hidden = !data; $('#cfMode').textContent = text ? 'Edit as text' : 'Edit as a form';
+  };
+  const load = async () => { const f = $('#cfSel').value; const r = await api(`/api/i/${s.id}/content-file?item=${encodeURIComponent(item.id)}&file=${encodeURIComponent(f)}`).catch((e) => ({ content: e.message })); $('#cfText').value = r.content; show(true); };
   $('#cfSel').onchange = load; await load();
-  $('#cfSave').onclick = act(async () => { await api(`/api/i/${s.id}/content-file`, { item: item.id, file: $('#cfSel').value, content: $('#cfText').value }); restartHint(s); }, 'Saved');
+  $('#cfMode').onclick = act(async () => { if (text) { $('#cfText').value = text(); show(false); } else show(true); });
+  $('#cfSave').onclick = act(async () => { if (text) $('#cfText').value = text(); const r = await api(`/api/i/${s.id}/content-file`, { item: item.id, file: $('#cfSel').value, content: $('#cfText').value }); if (!r.live) restartHint(s); return r.live ? 'Saved. The server uses it now.' : 'Saved'; }, (m) => m);
 }
 
 // ---- settings tab
@@ -1046,10 +1109,11 @@ async function tabPlayers(s, el) {
     }, (m) => m);
   };
   const load = async () => {
-    await drawEditorSwitch();
+    await drawEditorSwitch(); if (!$('#pl')) return;
     if (stateOf(s.id) !== 'running') { $('#pl').innerHTML = '<tr><td class="muted" colspan="3">The server isn\'t running.</td></tr>'; return; }
     const ps = await api(`/api/i/${s.id}/players`).catch((e) => { toast(e.message, true); return []; });
-    $('#pl').innerHTML = ps.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.id !== p.name ? `<div class="muted small">${esc(p.id)}</div>` : ''}</td><td class="muted small">${esc(p.detail || '')}</td>
+    if (!$('#pl')) return;
+    $('#pl').innerHTML = ps.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.id !== p.name ? `<div class="muted small">${esc(p.id)}</div>` : ''}</td><td class="muted small">${esc(p.detail || [p.ping != null ? `Ping ${p.ping}` : '', p.steamId].filter(Boolean).join(' · '))}</td>
       <td style="text-align:right;white-space:nowrap">${(s.playerActions || []).map((a) => `<button class="btn sm" data-pa="${esc(a.cmd.replace('{id}', p.id))}">${esc(a.label)}</button> `).join('')}
       ${ed && ed.on ? `<button class="btn sm" data-edit="${esc(p.id)}">Edit stats</button>` : ''} <button class="btn sm" data-kick="${esc(p.id)}">Kick</button> <button class="btn sm danger" data-ban="${esc(p.id)}">Ban</button></td></tr>`).join('') || '<tr><td class="muted" colspan="3">No one is online.</td></tr>';
     $$('[data-edit]').forEach((b) => b.onclick = act(() => editStats(ps.find((p) => p.id === b.dataset.edit), b)));
@@ -1103,8 +1167,10 @@ async function tabOptions(s, el) {
   const g = S.games.find((x) => x.id === s.game);
   const F = [['name', 'Server name', 'text'], ['port', `Port (${s.protocol})`, 'num'], ['maxPlayers', `Max players (up to ${g.maxPlayersLimit})`, 'num'],
     ['autoStart', 'Start when my PC boots', 'bool'], ['autoRestart', 'Restart automatically if it crashes', 'bool'], ['backupOnStart', 'Back up the world every time it starts', 'bool'], ['keepBackups', 'Backups to keep', 'num']];
-  if (s.game === 'minecraft') F.push(['memoryMB', 'Memory (MB of RAM)', 'num'], ['jvmArgs', 'Extra Java arguments', 'text'], ['eulaAccepted', 'I agree to the Minecraft EULA (aka.ms/MinecraftEULA)', 'bool']);
-  if (s.game === 'palworld') F.push(['launchArgs', 'Extra launch arguments', 'text']);
+  if (g.defaults.updateOnStart !== undefined) F.push(['updateOnStart', `Get ${g.name} updates from Steam every time it starts`, 'bool']);
+  if (g.defaults.memoryMB) F.push(['memoryMB', 'Memory (MB of RAM)', 'num']);
+  if (s.game === 'minecraft') F.push(['jvmArgs', 'Extra Java arguments', 'text'], ['eulaAccepted', 'I agree to the Minecraft EULA (aka.ms/MinecraftEULA)', 'bool']);
+  if (['palworld', 'cs2', 'gmod', 'tf2', 'rust'].includes(s.game)) F.push(['launchArgs', 'Extra launch arguments', 'text']);
   el.innerHTML = `<div class="card">${F.map(([k, l, t]) => `<div class="setrow"><label>${esc(l)}</label><div>${t === 'bool' ? `<input type="checkbox" class="toggle" data-o="${k}" data-type="bool" ${o[k] ? 'checked' : ''}>` : `<input type="${t === 'num' ? 'number' : 'text'}" data-o="${k}" data-type="${t}" value="${esc(o[k] ?? '')}">`}</div></div>`).join('')}</div>
     <div class="row between" style="margin-top:12px"><button class="btn primary" id="os">Save options</button><button class="btn danger" id="del">Remove server…</button></div>
     <p class="muted small" style="margin-top:14px">Files: <code>${esc(o.dir)}</code></p>`;
@@ -1194,14 +1260,29 @@ function drawAppearance(box) {
 // First run (fresh install on a friend's PC): ask how people will connect.
 function renderWelcome() {
   main.innerHTML = `<h1>Welcome to Brody's Server Setter Upper</h1><p class="muted">One quick question before you make your first server. You can change this any time in Hub settings.</p>
-    <div class="card" style="margin-top:16px" id="wNet"></div>
+    <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Which game will you host first?</h3><div class="row" id="wGame"></div><div class="muted small" style="margin-top:8px">Nothing is downloaded until you create a server. You can add any other game later.</div></div>
+    <div class="card" style="margin-top:14px" id="wNet"></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="wSkip">Skip for now</button></div>`;
   api('/api/hub', { setupDone: true }).then(() => { S.hub.setupDone = true; });
+  drawPortPicker($('#wGame'), (p) => { const f = $('#fwdP'); if (f && !f.dataset.typed) f.value = p; });
   drawNetwork($('#wNet'), true);
   $('#wSkip').onclick = () => { location.hash = '#/'; render(); };
 }
 
 // ---------------------------------------------------------------- network: port forwarding / playit.gg / LAN
+// Pick one game, then its port. Saved as the port new servers of that game start with.
+function drawPortPicker(box, changed) {
+  const g = gameInfo(S.portGame = S.portGame || S.games[0].id);
+  box.innerHTML = `<select data-pgame>${S.games.map((x) => `<option value="${x.id}" ${x.id === g.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${gicon(g.id)}
+    <label class="row small" style="gap:6px">Port (${esc(g.protocol)}) <input type="number" min="1" max="65535" data-gport value="${g.defaultPort}" style="width:110px"></label>
+    <span class="muted small">Standard is ${g.standardPort}${g.extraPorts ? `. It also uses the next port (${g.defaultPort + 1})` : ''}</span>`;
+  $('[data-pgame]', box).onchange = (e) => { S.portGame = e.target.value; drawPortPicker(box, changed); };
+  $('[data-gport]', box).onchange = act(async (e) => {
+    const p = Number(e.target.value); if (!(p > 0 && p < 65536)) { e.target.value = g.defaultPort; throw new Error("That isn't a valid port (1-65535)."); }
+    await api('/api/hub', { defaultPorts: { [g.id]: p } }); S.games = await api('/api/games'); drawPortPicker(box, changed); return `New ${g.name} servers start on port ${p}.`;
+  }, (m) => m);
+  if (changed) changed(g.defaultPort);
+}
 async function drawNetwork(box, welcome) {
   const h = S.hub; const net = h.network || 'portforward';
   // Prefer real home-network addresses (192.168.x / 10.x / 172.16-31.x) over VPN adapters like Radmin/Hamachi.
@@ -1214,32 +1295,31 @@ async function drawNetwork(box, welcome) {
       <label class="netopt ${net === 'lan' ? 'on' : ''}"><input type="radio" name="net" value="lan" ${net === 'lan' ? 'checked' : ''}><b>Home network only</b><span class="muted small">Only people on your Wi-Fi/LAN can join.</span></label>
     </div>
     <div id="netDetail" style="margin-top:14px"></div>
-    <h3 style="margin-top:18px">Ports <span class="muted small" style="font-weight:400">— every port can be changed; type a new number and click Save ports</span></h3>
+    ${S.instances.length ? `<h3 style="margin-top:18px">Ports <span class="muted small" style="font-weight:400">— every port can be changed; type a new number and click Save ports</span></h3>
     <table class="tbl porttbl"><thead><tr><th>Server</th><th>Protocol</th><th>Port</th></tr></thead><tbody>
-      ${S.instances.map((i) => `<tr><td>${gicon(i.game)} ${esc(i.name)}</td><td>${esc(i.protocol || '')}</td><td><input type="number" min="1" max="65535" data-iport="${i.id}" value="${i.port}" style="width:110px"></td></tr>`).join('') || '<tr><td colspan="3" class="muted">No servers yet.</td></tr>'}
+      ${S.instances.map((i) => `<tr><td>${gicon(i.game)} ${esc(i.name)}</td><td>${esc(i.protocol || '')}</td><td><input type="number" min="1" max="65535" data-iport="${i.id}" value="${i.port}" style="width:110px"></td></tr>`).join('')}
     </tbody></table>
-    <div class="muted small" style="margin:12px 0 6px">Default port for new servers (the standard port is shown — change it if yours is different):</div>
-    <div class="row" style="gap:16px;flex-wrap:wrap">${S.games.map((g) => `<label class="row small" style="gap:6px">${gicon(g.id)} ${esc(g.name)} <span class="muted">${esc(g.protocol)}</span><input type="number" min="1" max="65535" data-gport="${g.id}" value="${g.defaultPort}" style="width:100px"></label>`).join('')}</div>
-    <div class="row" style="margin-top:12px"><button class="btn primary" id="portsSave">Save ports</button><span class="muted small">A running server uses its new port after a restart. Remember to forward/allow the new port too.</span></div>`;
-  $('#portsSave', box).onclick = act(async () => {
+    <div class="row" style="margin-top:12px"><button class="btn primary" id="portsSave">Save ports</button><span class="muted small">A running server uses its new port after a restart. Remember to forward/allow the new port too.</span></div>` : ''}
+    ${welcome ? '' : '<h3 style="margin-top:18px">Port for new servers <span class="muted small" style="font-weight:400">— pick a game, then its port</span></h3><div class="row" id="gPorts"></div>'}`;
+  if (!welcome) drawPortPicker($('#gPorts', box));
+  if ($('#portsSave', box)) $('#portsSave', box).onclick = act(async () => {
     const changed = [];
     for (const inp of $$('[data-iport]', box)) {
       const inst = S.instances.find((i) => i.id === inp.dataset.iport); const p = Number(inp.value);
       if (!(p > 0 && p < 65536)) throw new Error(`"${inp.value}" isn't a valid port (1-65535).`);
       if (p !== inst.port) { await api(`/api/i/${inst.id}/options`, { port: p }); changed.push(`${inst.name} → ${p}`); }
     }
-    const defaultPorts = {}; $$('[data-gport]', box).forEach((inp) => { defaultPorts[inp.dataset.gport] = Number(inp.value); });
-    await save({ defaultPorts });
-    S.games = await api('/api/games'); await refreshInstances(); drawNetwork(box, welcome);
+    await refreshInstances(); drawNetwork(box, welcome);
     toast(changed.length ? `Ports saved: ${changed.join(', ')}. Restart those servers to apply.` : 'Ports saved.');
   });
   const detail = $('#netDetail', box);
   const save = (b) => api('/api/hub', b).then(async () => { S.hub = await api('/api/hub'); });
   $$('input[name=net]', box).forEach((r) => r.onchange = act(async () => { await save({ network: r.value }); drawNetwork(box, welcome); }));
   if (net === 'portforward') {
-    detail.innerHTML = `<div class="form"><label>Which ports did you forward? (comma-separated)<input id="fwdP" value="${esc((h.forwardedPorts || []).join(', ') || ports.join(', '))}" placeholder="25565, 7777"></label></div>
+    detail.innerHTML = `<div class="form"><label>Which ports did you forward? (comma-separated)<input id="fwdP" value="${esc((h.forwardedPorts || []).join(', ') || ports.join(', ') || (welcome ? gameInfo(S.portGame).defaultPort : ''))}" placeholder="25565, 7777"></label></div>
       <div class="row" style="margin-top:8px"><button class="btn primary" id="fwdS">Save forwarded ports</button><button class="btn" id="pubIp">Show my public IP</button><span id="pubOut" class="muted small"></span></div>
-      <p class="muted small">Forward each server's port (listed below — you can change any of them) to <code>${esc(lan[0] || 'this PC')}</code>.</p>`;
+      <p class="muted small">Forward ${S.instances.length ? "each server's port (listed below — you can change any of them)" : 'that port'} to <code>${esc(lan[0] || 'this PC')}</code>.</p>`;
+    $('#fwdP', detail).oninput = (e) => { e.target.dataset.typed = '1'; };
     $('#fwdS', detail).onclick = act(async () => { await save({ forwardedPorts: $('#fwdP', detail).value.split(/[\s,]+/).filter(Boolean) }); if (welcome) location.hash = '#/'; }, 'Ports saved');
     // No-IP: a free hostname (like myserver.ddns.net) that follows your home IP when it changes.
     detail.insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:12px;background:transparent"><h3 style="margin-top:0">No-IP hostname <span class="muted small" style="font-weight:400">(optional)</span></h3>
@@ -1270,7 +1350,7 @@ async function drawNetwork(box, welcome) {
           ${p.status !== 'not-setup' ? '<button class="btn danger" id="plReset">Remove</button>' : ''}</div>
         ${p.error ? `<div class="banner" style="margin-top:10px">${esc(p.error)}</div>` : ''}
         ${p.claimUrl ? `<div class="banner info" style="margin-top:10px"><b>Step 1:</b> open <a href="${esc(p.claimUrl)}" target="_blank">${esc(p.claimUrl)}</a>, sign in or make a free playit.gg account and approve this agent. This page updates by itself.</div>` : ''}
-        ${p.status === 'running' ? `<div class="banner info" style="margin-top:10px"><b>Next:</b> on <a href="https://playit.gg/account/tunnels" target="_blank">playit.gg → Tunnels</a> click <b>Add tunnel</b> for each server: Minecraft → type "Minecraft Java", local port ${S.instances.filter((i) => i.game === 'minecraft').map((i) => i.port).join('/') || 25565}; Terraria → TCP, port ${S.instances.filter((i) => i.game === 'terraria').map((i) => i.port).join('/') || 7777}; Palworld → UDP, port ${S.instances.filter((i) => i.game === 'palworld').map((i) => i.port).join('/') || 8211}. Give friends the address playit shows.</div>` : ''}
+        ${p.status === 'running' ? `<div class="banner info" style="margin-top:10px"><b>Next:</b> on <a href="https://playit.gg/account/tunnels" target="_blank">playit.gg → Tunnels</a> click <b>Add tunnel</b> for each server: ${S.instances.map((i) => `${esc(i.name)} → ${i.game === 'minecraft' ? 'type "Minecraft Java"' : i.protocol}, local port ${portsOf(i).join(' and ')}`).join('; ') || 'pick its protocol and port'}. Give friends the address playit shows.</div>` : ''}
         <details style="margin-top:10px"><summary class="muted small">Tunnel log</summary><pre class="mini-log">${esc(p.log.map((l) => l.line).join('\n'))}</pre></details>`;
       const b = (id, url, msg) => { const el = $(id, detail); if (el) el.onclick = act(async () => { await api(url, {}); draw(); }, msg); };
       b('#plSet', '/api/playit/setup'); b('#plStart', '/api/playit/start', 'Tunnel started'); b('#plStop', '/api/playit/stop', 'Tunnel stopped');

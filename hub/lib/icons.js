@@ -1,5 +1,5 @@
 // Real game icons/art, downloaded once from the official sources and cached in data/icons (works offline afterwards).
-// Palworld/Terraria: Steam's public app info (icon + store header). Minecraft: minecraft.net favicon.
+// Steam games: Steam's public app info (icon + store header). Minecraft: minecraft.net favicon.
 // The UI falls back to the coloured letter badge if a file is missing.
 'use strict';
 const fs = require('fs');
@@ -10,6 +10,7 @@ const DIR = path.join(U.DATA, 'icons');
 const SOURCES = {
   palworld: { steam: 1623730 },
   terraria: { steam: 105600 },
+  cs2: { steam: 730 }, gmod: { steam: 4000 }, tf2: { steam: 440 }, rust: { steam: 252490 }, zomboid: { steam: 108600 },
   minecraft: { icon: 'https://www.minecraft.net/favicon.ico' },
 };
 
@@ -33,7 +34,7 @@ async function ensure() {
   for (const [game, s] of Object.entries(SOURCES)) {
     try {
       if (!find(game, 'icon')) {
-        if (s.steam && steamIcons[s.steam]) await U.download(`https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/${s.steam}/${steamIcons[s.steam]}.jpg`, path.join(DIR, `${game}-icon.jpg`));
+        if (s.steam && steamIcons[s.steam]) await U.download(`https://shared.steamstatic.com/community_assets/images/apps/${s.steam}/${steamIcons[s.steam]}.jpg`, path.join(DIR, `${game}-icon.jpg`));
         else if (s.icon) await U.download(s.icon, path.join(DIR, `${game}-icon${path.extname(new URL(s.icon).pathname) || '.png'}`));
       }
       if (s.steam && !find(game, 'header')) await U.download(`https://cdn.cloudflare.steamstatic.com/steam/apps/${s.steam}/header.jpg`, path.join(DIR, `${game}-header.jpg`));
@@ -44,7 +45,7 @@ async function ensure() {
 const MIME = { '.jpg': 'image/jpeg', '.png': 'image/png', '.ico': 'image/x-icon' };
 // Returns {file, type} for /icons/<game>[-header] or null.
 function lookup(name) {
-  const m = /^([a-z]+)(?:-(header))?$/.exec(name); if (!m) return null;
+  const m = /^([a-z0-9]+)(?:-(header))?$/.exec(name); if (!m) return null;
   const f = find(m[1], m[2] || 'icon');
   return f ? { file: f, type: MIME[path.extname(f)] || 'application/octet-stream' } : null;
 }

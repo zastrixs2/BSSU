@@ -47,7 +47,7 @@ function remove(inst, id) {
   for (const f of it.files) {
     for (const base of [inst.dir, disabledDir(inst, id)]) {
       const p = path.join(base, f);
-      try { fs.rmSync(p, { force: true }); pruneEmpty(path.dirname(p), base); } catch {}
+      try { fs.rmSync(p, { recursive: true, force: true }); pruneEmpty(path.dirname(p), base); } catch {}
     }
   }
   fs.rmSync(disabledDir(inst, id), { recursive: true, force: true });

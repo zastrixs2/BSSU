@@ -8,7 +8,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const CFG = path.join(ROOT, 'hub', 'update.json');
 const NAME = 'BSSU';
-const ABOUT = "Run Palworld, Minecraft and Terraria servers on your own PC. One-click mods, modpacks, live graphs and easy sharing with friends.";
+const ABOUT = "Run Palworld, Minecraft, Terraria, CS2, Garry's Mod, TF2, Rust, Project Zomboid and Hytale servers on your own PC. One-click mods, modpacks and game modes.";
 const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8' }).trim();
 
 let token;
@@ -34,7 +34,8 @@ async function setup() {
   let repo = await gh('GET', `/repos/${full}`);
   if (!repo) { repo = await gh('POST', '/user/repos', { name: NAME, description: ABOUT, private: false, has_wiki: false, has_projects: false }); console.log(`Created ${repo.html_url}`); }
   else if (repo.size > 0 && !JSON.parse(fs.readFileSync(CFG, 'utf8')).url) throw new Error(`${repo.html_url} already exists and isn't empty.`);
-  await gh('PUT', `/repos/${full}/topics`, { names: ['game-server', 'server-manager', 'palworld', 'palworld-server', 'minecraft-server', 'terraria-server', 'modpacks', 'windows'] });
+  if (repo.description !== ABOUT) await gh('PATCH', `/repos/${full}`, { description: ABOUT });
+  await gh('PUT', `/repos/${full}/topics`, { names: ['game-server', 'server-manager', 'palworld', 'palworld-server', 'minecraft-server', 'terraria-server', 'cs2-server', 'garrysmod', 'tf2', 'rust-server', 'project-zomboid', 'hytale', 'modpacks', 'windows'] });
   const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.url = `https://github.com/${full}/releases/latest/download/`; fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2) + '\n');
   const page = path.join(ROOT, '.github', 'README.md'); fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replaceAll('{{REPO}}', full));
   if (!fs.existsSync(path.join(ROOT, '.git'))) git('init', '-q', '-b', 'main');

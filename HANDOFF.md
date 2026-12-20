@@ -13,7 +13,7 @@ A **local web control panel** for game servers on one Windows PC (Windows 11, No
 - Frontend: static files in `hub/public/` (`index.html`, `hub.css`, `hub.js`) in vanilla JS with hash routing. No build step.
 - Desktop app: `hub/app/BSSU.exe` is a tiny C# WinForms + WebView2 window that shows `http://localhost:8765`. Its icon comes from `hub/launcher/brand.jpg` (the user's picture), which is also `public/brand.png` (sidebar logo) and `public/favicon.ico`.
 - Installer: `dist/BSSU-Setup.exe` (source `hub/installer/Setup.cs`) is one exe with the hub and a portable Node.js embedded, for sending to friends. See section 13.
-- Games: one module per game in `hub/games/` (`palworld.js`, `minecraft.js`, `terraria.js`).
+- Games: one module per game in `hub/games/` (`palworld`, `minecraft`, `terraria`, `cs2`, `gmod`, `tf2`, `rust`, `zomboid`, `hytale`).
 - Binds to `127.0.0.1:8765` only. It rejects requests whose `Host` header isn't localhost (DNS-rebinding guard) and rejects cross-origin POSTs. There's no login because it's local-only. **Don't** bind to `0.0.0.0` without adding authentication.
 
 ## 2. Folder layout (`E:\GameServers`)
@@ -22,6 +22,10 @@ hub/
   server.js            HTTP API, instance management, process control, backups, files, SSE events
   lib/util.js          paths, download/extract (Windows tar.exe), run(), SteamCMD, ensureJava (Adoptium), key=value file read/write
   lib/content.js       generic tracking of installed mods/plugins: files per item, enable/disable (move to data/disabled), remove
+  lib/source.js        everything CS2, Garry's Mod and TF2 share: start/stop, modes, maps, server.cfg, plugins
+  lib/rcon.js          Source RCON, and Rust's WebSocket RCON
+  lib/workshop.js      Steam Workshop search, details, collections and downloads (no Steam account)
+  lib/gma.js           unpacks Garry's Mod addons (.gma, also the old LZMA ones)
   games/<game>.js      game modules (interface in section 5)
   public/              UI (index.html, hub.css, hub.js, favicon.ico)
   launcher/            GameServerHub.cs + build.ps1 (builds hub/app/Game Server Hub.exe) + hub.ico
@@ -86,13 +90,15 @@ settings: { get(inst) -> [{key,label,type:'bool'|'num'|'text'|'select'|'raw',val
 onOptionsChanged?(inst)
 worlds: { createFields, list(inst)->[{id,name,active,size,modified,pending?}], create(inst,opts)->{id,note}, activate, remove, rename?, dir(inst,id) }
 backupDir(inst) -> folder copied for backups (the active world / save folder)
-content: { label, sources(inst,hub)->[{id,name,description,needsKey?}], banner(inst), search(inst,source,q,hub)->items,
+content: { label, sources(inst,hub)->[{id,name,description,needsKey?,sorts?,filters?}], banner(inst), search(inst,source,q,hub,{page,sort,filter})->{items,page,pages,total},
            install(inst,source,item,ctx,hub), installFile(inst,file,filename,meta,ctx), accept, untracked(inst),
            configFiles(inst,item)->[relative paths], onToggle?, onRemove? }
 ```
+Optional keys: `letter`, `color`, `steamIcon`; `portSpan` (how many ports in a row one server uses) and `extraPorts: [{offset, protocol}]`; `createFields` + `applyCreate(inst, o)` (extra questions in New server); `worldsUi` (renames the Worlds tab, for example to Maps); `notice(inst)` (a banner such as Hytale's sign-in link); `liveContent` (plugins work without a restart); `content.onConfigSaved` (reload a plugin after its settings are saved); `sizeNote`, `howto`, `connect`.
+
 `ctx` (from `ctxFor(inst)` in server.js) provides: `log(line, kind)`, `send(line)` (write to the server's stdin), `capture(cmd, untilRegex, timeoutMs)` (send a command and collect the following output lines), and `cache` (a per-run object).
 
-**Adding a game:** write `games/<newgame>.js` that implements the interface, add it to `GAMES` at the top of `server.js`, and add a letter and colour in `hub.js` (`LETTER`) and `hub.css` (`.gicon.<id>`). Nothing else in the UI is game-specific.
+**Adding a game:** write `games/<newgame>.js` that implements the interface, add it to `GAMES` at the top of `server.js`, and add its Steam id (or icon link) to `lib/icons.js` and its port to `Game.All` in `installer/Setup.cs`. Nothing else in the UI is game-specific.
 
 ## 6. Per-game details
 ### Palworld (`games/palworld.js`)
@@ -133,6 +139,34 @@ content: { label, sources(inst,hub)->[{id,name,description,needsKey?}], banner(i
 - Worlds: `worlds/*.wld`. The active world is the `world=` path. "New world" sets `world`, `worldname`, `autocreate` (1/2/3 = small/medium/large), `difficulty` (0–3) and `seed`.
 - Workshop mods (tModLoader): search scrapes `steamcommunity.com/workshop/browse/?appid=1281930` for IDs, then calls `ISteamRemoteStorage/GetPublishedFileDetails`, which needs no key. Install runs SteamCMD `+workshop_download_item 1281930 <id>` and copies the newest `.tmod` to `Mods/`. `Mods/enabled.json` lists enabled mod names, and `onToggle`/`onRemove` keep it in sync.
 - Console: stdin (`playing`, `say`, `kick`, `ban`, `save`, `exit`; TShock uses `off` to stop).
+
+### Counter-Strike 2, Garry's Mod, Team Fortress 2 (`lib/source.js` + `games/{cs2,gmod,tf2}.js`)
+- Installed with SteamCMD (apps 730, 4020, 232250). Servers run hidden with `< CON` (they need a console for input) and `-condebug`; BSSU reads `console.log` and sends commands by RCON, which listens on this PC only unless the server does. CS2 gives empty RCON answers, so its answers are read from the log (`viaLog`). With Metamod loaded, CS2 writes that log to `csgo/addons/metamod/console.log`.
+- `modes` lists every game mode with its map, plugins or Workshop items, slots and cvars. `applyMode` runs on each start: it installs what's missing and turns the other modes' plugins off. Items it added are marked `byMode`.
+- `server.cfg`: BSSU writes between its own marker lines and leaves the rest alone.
+- Plugins come from GitHub releases. Metamod + CounterStrikeSharp on CS2, Metamod + SourceMod on TF2. They hook into game code, so after a game update (`buildid` changed) `refreshPlugins` gets them again. TF2Attributes takes its gamedata from the project's main branch, because that is fixed days before a release.
+- `place()` skips files that belong to an installed shared library: the Dodgeball zip carries an old TF2Attributes that breaks Prop Hunt.
+- `findRoots()` decides where a CS2 zip goes: a folder with a `.dll` is one plugin (`plugins/<dll name>/`), and one named `...Api`/`...Shared` in a bundle goes to `shared/`. CounterStrikeSharp logs plugin failures only to its own file, so `beforeLaunch` in `cs2.js` repeats them in the console. CS2 with plugins crashes after it has already shut down; BSSU deletes the dump files.
+- Workshop items a normal addon needs are only listed on its Steam page, so `children()` in `workshop.js` reads them there.
+- Garry's Mod: the dedicated server ignores packed `.gma` files in `addons`, so Workshop items are unpacked to `addons/bssu_<id>/`. `bssu_workshop.lua` tells players' games to fetch them from Steam.
+- Mann vs. Machine only starts with 32 slots (`slots`).
+- "Unable to load plugin addons/metamod/bin/win64/server" in TF2 is harmless: the 64-bit entry is skipped by the 32-bit server.
+
+### Rust (`games/rust.js`)
+- App 258550. Ports: game, +1 query, +2 RCON (this PC only). WebSocket RCON, one connection per server: Rust stops answering when many are opened.
+- Oxide or Carbon installs itself on start and updates with the game (`frameBuild`). Plugins are from uMod's public search; `// Requires:` lines bring in dependencies. Plugin files load and unload while the server runs, and a saved config reloads its plugin.
+- A map is a size and seed (or a link). Switching maps keeps the old save.
+
+### Project Zomboid (`games/zomboid.js`)
+- App 380870, Build 42, with its own Java. All server data is in `<server>/Zomboid`. Ports: game, +1. `UPnP=false`, so BSSU never opens router ports.
+- The Settings page is made from the game's own `.ini` and `SandboxVars.lua` comments and its language files.
+- Mods: `WorkshopItems=` gets the Workshop id and `Mods=` the mod id written as `\\id` (Build 42). The server downloads them itself.
+
+### Hytale (`games/hytale.js`)
+- Uses Hytale's official downloader and the server's own sign-in; `notice` shows the link. **Never sign in for the owner.** Not tested with a real account yet.
+
+### Deleting while a download runs
+`U.run` keeps a list of running downloaders. `cancelRuns(dir)` stops the ones working on a server that is being deleted, so nothing keeps filling the disk.
 
 ## 7. Online/offline
 `versionsFor()` in server.js tries the live API. On success it writes `data/cache/versions-<game>-<flavor>.json`. On failure it returns the saved list with `offline: true, savedAt`, and the wizard shows "Offline — saved <date>". `refreshVersionCache()` runs 15 seconds after start and every 6 hours. Installing servers and mods needs internet. Already-installed servers run offline.
@@ -232,10 +266,10 @@ All three Terraria servers read stdin as UTF-16LE on Windows (tested: UTF-8 comm
 `public/hub.js`: `PRESETS`, `BASE` and `THEME_KEYS`. `applyTheme()` sets CSS variables on `:root` (the whole stylesheet uses `var(--...)`), `--r` (roundness) and the body font size. Light versus dark `color-scheme` is picked from the background brightness. The saved theme lives in `hub.json` and is mirrored to localStorage (only after saving) so the page loads already themed. `gicon()` shows `/icons/<game>` with a fallback to the letter badge.
 
 ## 13. Installer (`hub/installer/Setup.cs`)
-- WinForms wizard: folder (default `%USERPROFILE%\GameServers`, or the existing install) → "Have you port forwarded?" (Yes: an editable port box per game; No: playit.gg or home network only) → options (start with Windows, shortcuts, firewall rule) → install → open.
+- WinForms wizard: folder (default `%USERPROFILE%\GameServers`, or the existing install) → "Have you port forwarded?" (pick the first game, then its port only; or playit.gg or home network only) → options (start with Windows, shortcuts, firewall rule) → install → open.
 - It writes `hub.json` (`network`, `forwardedPorts`, `defaultPorts`, `setupDone`; playit leaves `setupDone` false so the hub's welcome screen walks the user through approval). It creates the Startup shortcut and desktop/Start menu shortcuts, copies itself to `<dir>\Setup.exe`, and registers `HKCU\...\Uninstall\BSSU`. The firewall option runs `New-NetFirewallRule` elevated, so the user gets a UAC prompt.
 - When installing over an existing copy, it first stops that hub (`POST /api/shutdown`), but only if `/api/hub` reports the same `root`.
-- Command line: `/silent /dir=.. /network=.. /ports=.. /minecraftport=.. /terrariaport=.. /palworldport=.. /nostart /noshortcuts /nostartup`; `/uninstall [/silent]`. Uninstall asks whether to keep `servers` and `backups`.
+- Command line: `/silent /dir=.. /network=.. /ports=.. /<game>port=.. /nostart /noshortcuts /nostartup`; `/uninstall [/silent]`. Uninstall asks whether to keep `servers` and `backups`.
 
 ## 12. Constraints and decisions (don't undo without asking the user)
 - The program's name is **Brody's Server Setter Upper (BSSU)** and its icon is the user's picture (`launcher/brand.jpg`).

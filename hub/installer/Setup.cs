@@ -1,7 +1,7 @@
 ﻿// Brody's Server Setter Upper (BSSU) installer. One exe with the whole hub (and a portable Node.js) embedded as payload.zip.
 // No admin needed. Asks: install folder, how friends connect (port forwarded + ports / playit.gg / LAN), shortcuts.
 // Command line:  Setup.exe /uninstall
-//                Setup.exe /silent /dir=<folder> /network=portforward|playit|lan /ports=25565,7777 [/minecraftport=N /terrariaport=N /palworldport=N] /nostart /noshortcuts
+//                Setup.exe /silent /dir=<folder> /network=portforward|playit|lan /ports=25565,7777 [/minecraftport=N /rustport=N ... one per game] /nostart /noshortcuts
 //                Setup.exe /update [/dir=<folder>] [/force] [/nostart]     (silent in-place update; keeps every setting, server and world)
 // If BSSU is already installed, the window offers "Update" instead of the full setup.
 // Build with build-installer.ps1 (next to this file).
@@ -22,6 +22,14 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("BSSU")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
+// The games and their standard ports. Two: the game also uses the next port up.
+class Game {
+  public string Id, Name, Protocol; public int Port; public bool Two;
+  public override string ToString() { return Name; }
+  static Game G(string id, string name, string proto, int port, bool two = false) { return new Game { Id = id, Name = name, Protocol = proto, Port = port, Two = two }; }
+  public static readonly Game[] All = { G("minecraft", "Minecraft", "TCP", 25565), G("palworld", "Palworld", "UDP", 8211), G("terraria", "Terraria", "TCP", 7777), G("cs2", "Counter-Strike 2", "UDP", 27015), G("gmod", "Garry's Mod", "UDP", 27015),
+    G("tf2", "Team Fortress 2", "UDP", 27015), G("rust", "Rust", "UDP", 28015, true), G("zomboid", "Project Zomboid", "UDP", 16261, true), G("hytale", "Hytale", "UDP", 5520) };
+}
 static class Program {
   [STAThread]
   static int Main(string[] args) {
@@ -43,7 +51,7 @@ static class Program {
     if (a.Has("silent")) {
       var o = new Options {
         Dir = a.Get("dir", Installer.DefaultDir()), Network = a.Get("network", "portforward"),
-        Ports = a.Get("ports", "25565"), DefaultPorts = new[] { "minecraft", "terraria", "palworld" }.Where(g => a.Has(g + "port")).ToDictionary(g => g, g => int.Parse(a.Get(g + "port", "0"))), StartHub = !a.Has("nostart"), Shortcuts = !a.Has("noshortcuts"), Startup = !a.Has("nostartup"), Launch = false
+        Ports = a.Get("ports", "25565"), DefaultPorts = Game.All.Select(g => g.Id).Where(g => a.Has(g + "port")).ToDictionary(g => g, g => int.Parse(a.Get(g + "port", "0"))), StartHub = !a.Has("nostart"), Shortcuts = !a.Has("noshortcuts"), Startup = !a.Has("nostartup"), Launch = false
       };
       try { Installer.Install(o, (p, s) => Console.WriteLine(p + "% " + s)); return 0; }
       catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
@@ -360,7 +368,7 @@ class Wizard : Form {
   readonly Button back = new Button(), next = new Button(), cancel = new Button();
   readonly Label title = new Label(), subtitle = new Label();
   TextBox dirBox;
-  readonly Dictionary<string, TextBox> portBoxes = new Dictionary<string, TextBox>();
+  ComboBox gameBox; TextBox portBox; Label portHint;
   RadioButton rbFwd, rbPlayit, rbLan;
   CheckBox cbStartup, cbShortcuts, cbFirewall, cbLaunch;
   Panel fwdPanel;
@@ -397,27 +405,26 @@ class Wizard : Form {
     var browse = new Button { Text = "Browse…", Bounds = new Rectangle(460, 42, 104, 30), FlatStyle = FlatStyle.Flat, BackColor = Panel2 };
     browse.Click += (s, e) => { using (var f = new FolderBrowserDialog { SelectedPath = dirBox.Text, Description = "Choose where to install BSSU" }) if (f.ShowDialog(this) == DialogResult.OK) dirBox.Text = Path.Combine(f.SelectedPath, f.SelectedPath.EndsWith("GameServers") ? "" : "GameServers").TrimEnd('\\'); };
     p.Controls.Add(browse);
-    Text_(p, "What you get:\n• Palworld, Minecraft (Paper, Fabric, Forge, NeoForge…) and Terraria (Vanilla, tModLoader, TShock) servers\n• One-click mods, plugins and modpacks, worlds, backups, live console\n• No admin rights needed. Java, SteamCMD and .NET are downloaded automatically when a server needs them.", 100, 120, true);
+    Text_(p, "What you get:\n• Servers for Palworld, Minecraft, Terraria, Counter-Strike 2, Garry's Mod, Team Fortress 2, Rust, Project Zomboid and Hytale\n• One-click mods, plugins and modpacks, worlds, backups, live console\n• No admin rights needed. No game is downloaded now: each server gets only what it needs when you create it.", 100, 140, true);
   }
 
   void BuildNetwork(Panel p) {
-    Text_(p, "Have you port forwarded on your router?", 0, 24).Font = new Font("Segoe UI Semibold", 11f);
-    rbFwd = new RadioButton { Text = "Yes — my ports are forwarded", Bounds = new Rectangle(4, 32, 540, 26), Checked = true };
-    fwdPanel = new Panel { Bounds = new Rectangle(26, 58, 530, 82) };
-    var l = new Label { Text = "Type the port you forwarded for each game (all editable; blank = not hosting it):", Bounds = new Rectangle(0, 0, 530, 22), ForeColor = Muted }; fwdPanel.Controls.Add(l);
-    string[,] games = { { "minecraft", "Minecraft (TCP)", "25565" }, { "terraria", "Terraria (TCP)", "7777" }, { "palworld", "Palworld (UDP)", "8211" } };
-    for (int i = 0; i < 3; i++) {
-      fwdPanel.Controls.Add(new Label { Text = games[i, 1], Bounds = new Rectangle(i * 176, 26, 170, 20), ForeColor = Fg });
-      var tb = new TextBox { Bounds = new Rectangle(i * 176, 48, 110, 28), Text = i == 0 ? games[i, 2] : "", BackColor = Panel2, ForeColor = Fg, BorderStyle = BorderStyle.FixedSingle, Tag = games[i, 0] };
-      fwdPanel.Controls.Add(tb); portBoxes[games[i, 0]] = tb;
-      var std = games[i, 2]; tb.Enter += (s, e) => { if (((TextBox)s).Text == "") ((TextBox)s).Text = std; };
-    }
-    rbPlayit = new RadioButton { Text = "No — use playit.gg (free, no router setup needed)", Bounds = new Rectangle(4, 166, 540, 26) };
+    // Pick the game first; only that game's port is asked for. Other games can be added in BSSU at any time.
+    Text_(p, "Which game will you host first?", 0, 24).Font = new Font("Segoe UI Semibold", 11f);
+    gameBox = new ComboBox { Bounds = new Rectangle(4, 28, 260, 28), DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Panel2, ForeColor = Fg };
+    foreach (var g in Game.All) gameBox.Items.Add(g); p.Controls.Add(gameBox);
+    rbFwd = new RadioButton { Text = "I forwarded its port on my router", Bounds = new Rectangle(4, 72, 540, 26), Checked = true };
+    fwdPanel = new Panel { Bounds = new Rectangle(26, 100, 530, 62) };
+    portBox = new TextBox { Bounds = new Rectangle(0, 2, 90, 28), BackColor = Panel2, ForeColor = Fg, BorderStyle = BorderStyle.FixedSingle }; fwdPanel.Controls.Add(portBox);
+    portHint = new Label { Bounds = new Rectangle(100, 5, 430, 22), ForeColor = Muted }; fwdPanel.Controls.Add(portHint);
+    gameBox.SelectedIndexChanged += (s, e) => { var g = (Game)gameBox.SelectedItem; portBox.Text = g.Port.ToString(); portHint.Text = g.Protocol + " port for " + g.Name + (g.Two ? ". The next port up is used too." : ". Change it if yours is different."); };
+    gameBox.SelectedIndex = 0;
+    rbPlayit = new RadioButton { Text = "No port forwarding: use playit.gg (free, no router setup needed)", Bounds = new Rectangle(4, 166, 540, 26) };
     var pl = new Label { Text = "Friends join with an address like  name.gl.joinmc.link. The hub walks you through a one-time playit.gg sign-in after installing.", Bounds = new Rectangle(26, 192, 530, 40), ForeColor = Muted };
     rbLan = new RadioButton { Text = "Home network only (no internet play)", Bounds = new Rectangle(4, 232, 540, 26) };
     var more = new LinkLabel { Text = "What is port forwarding?", Bounds = new Rectangle(4, 262, 300, 22), LinkColor = Accent };
     more.LinkClicked += (s, e) => Process.Start("https://portforward.com/how-to-port-forward/");
-    fwdPanel.Height = 104; var noipIn = new Label { Text = "Have a No-IP hostname (e.g. myserver.ddns.net)? Enter it in the hub after installing.", Bounds = new Rectangle(0, 82, 530, 20), ForeColor = Muted }; fwdPanel.Controls.Add(noipIn);
+    var noipIn = new Label { Text = "Have a No-IP hostname (e.g. myserver.ddns.net)? Enter it in BSSU after installing.", Bounds = new Rectangle(0, 36, 530, 22), ForeColor = Muted }; fwdPanel.Controls.Add(noipIn);
     foreach (Control c in new Control[] { rbFwd, fwdPanel, rbPlayit, pl, rbLan, more }) p.Controls.Add(c);
     EventHandler sync = (s, e) => { fwdPanel.Enabled = rbFwd.Checked; if (cbFirewall != null) cbFirewall.Visible = rbFwd.Checked; };
     rbFwd.CheckedChanged += sync; rbPlayit.CheckedChanged += sync; rbLan.CheckedChanged += sync;
@@ -469,7 +476,7 @@ class Wizard : Form {
   }
 
   static readonly string[] Titles = { "Install Brody's Server Setter Upper", "How will friends join?", "Options", "Installing…", "All done!", "Update Brody's Server Setter Upper" };
-  static readonly string[] Subs = { "Host Palworld, Minecraft and Terraria servers from one app.", "You can change this later in the hub (Hub settings → Network).", "", "This takes a few seconds.", "", "" };
+  static readonly string[] Subs = { "Host servers for nine games from one app.", "You can change this later in the hub (Hub settings → Network).", "", "This takes a few seconds.", "", "" };
 
   void Show(int i) {
     page = i;
@@ -488,10 +495,11 @@ class Wizard : Form {
       if (Installer.IsInstall(dirBox.Text)) { ShowUpdate(dirBox.Text); return; }
       Show(1);
     } else if (page == 1) {
-      if (rbFwd.Checked) { foreach (var tb in portBoxes.Values) if (tb.Text.Trim() != "" && Installer.ParsePorts(tb.Text).Length == 0) { MessageBox.Show(this, "\"" + tb.Text + "\" is not a valid port (1-65535).", Text); tb.Focus(); return; } if (portBoxes.Values.All(tb => tb.Text.Trim() == "")) { MessageBox.Show(this, "Type at least one port (for example 25565 for Minecraft), or pick playit.gg.", Text); return; } }
+      if (rbFwd.Checked && Installer.ParsePorts(portBox.Text).Length != 1) { MessageBox.Show(this, "\"" + portBox.Text + "\" is not a valid port (1-65535).", Text); portBox.Focus(); return; }
       Show(2);
     } else if (page == 2) {
-      var o = new Options { Dir = dirBox.Text, Network = rbFwd.Checked ? "portforward" : rbPlayit.Checked ? "playit" : "lan", Ports = string.Join(",", portBoxes.Values.Select(tb => tb.Text.Trim()).Where(x => x != "")), DefaultPorts = portBoxes.Where(kv => Installer.ParsePorts(kv.Value.Text).Length > 0).ToDictionary(kv => kv.Key, kv => Installer.ParsePorts(kv.Value.Text)[0]),
+      var game = (Game)gameBox.SelectedItem; int port = rbFwd.Checked ? Installer.ParsePorts(portBox.Text)[0] : 0; string ports = port == 0 ? "" : port + (game.Two ? "," + (port + 1) : "");
+      var o = new Options { Dir = dirBox.Text, Network = rbFwd.Checked ? "portforward" : rbPlayit.Checked ? "playit" : "lan", Ports = ports, DefaultPorts = port > 0 ? new Dictionary<string, int> { { game.Id, port } } : new Dictionary<string, int>(),
         Startup = cbStartup.Checked, Shortcuts = cbShortcuts.Checked, Firewall = rbFwd.Checked && cbFirewall.Checked };
       Show(3);
       var t = new Thread(() => {

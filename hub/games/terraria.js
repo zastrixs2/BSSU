@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const U = require('../lib/util');
 const C = require('../lib/content');
+const W = require('../lib/workshop');
 
 const TML_APP = 1281930;
 const cfgFile = (inst) => path.join(inst.dir, 'serverconfig.txt');
@@ -69,38 +70,20 @@ const LABELS = { worldname: 'World name (for new worlds)', maxplayers: 'Max play
 // ---- tModLoader workshop mods
 function readEnabled(inst) { try { return JSON.parse(fs.readFileSync(path.join(modsDir(inst), 'enabled.json'), 'utf8')); } catch { return []; } }
 function writeEnabled(inst, list) { fs.mkdirSync(modsDir(inst), { recursive: true }); fs.writeFileSync(path.join(modsDir(inst), 'enabled.json'), JSON.stringify([...new Set(list)], null, 2)); }
-async function workshopDetails(ids) {
-  const body = new URLSearchParams({ itemcount: ids.length });
-  ids.forEach((id, i) => body.set(`publishedfileids[${i}]`, id));
-  const r = await fetch('https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/', { method: 'POST', body, headers: { 'User-Agent': U.UA } });
-  const j = await r.json();
-  return (j.response.publishedfiledetails || []).filter((d) => d.result === 1);
-}
-async function workshopSearch(q) {
-  const url = `https://steamcommunity.com/workshop/browse/?appid=${TML_APP}&searchtext=${encodeURIComponent(q || '')}&childpublishedfileid=0&browsesort=${q ? 'textsearch' : 'trend'}&section=readytouseitems&days=-1`;
-  const html = await (await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', Cookie: 'birthtime=0; mature_content=1; Steam_Language=english' } })).text();
-  const ids = [...new Set([...html.matchAll(/filedetails\/\?id=(\d+)/g)].map((m) => m[1]))].slice(0, 30);
-  if (!ids.length) return [];
-  const det = await workshopDetails(ids);
-  return det.map((d) => ({ id: d.publishedfileid, name: d.title, description: (d.description || '').replace(/\[[^\]]+\]/g, '').slice(0, 220), icon: d.preview_url, downloads: d.subscriptions, url: `https://steamcommunity.com/sharedfiles/filedetails/?id=${d.publishedfileid}` }));
-}
+const workshopDetails = W.details;
 async function workshopInstall(inst, id, ctx, seen = new Set()) {
   if (seen.has(id)) return null; seen.add(id);
   const [d] = await workshopDetails([id]);
   if (!d) throw new Error('Workshop item not found.');
   ctx.log(`Downloading "${d.title}" from the Steam Workshop...`);
-  await U.steamcmd(['+workshop_download_item', String(TML_APP), String(id)], ctx.log);
-  const root = path.join(path.dirname(U.STEAMCMD), 'steamapps', 'workshop', 'content', String(TML_APP), String(id));
-  const tmods = U.walk(root).filter((f) => /\.tmod$/i.test(f));
-  if (!tmods.length) throw new Error('Download finished but no .tmod file was found.');
-  // Workshop items keep one folder per tModLoader version; take the newest.
-  tmods.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const pick = tmods[tmods.length - 1];
-  const fileName = path.basename(pick);
-  const rel = path.join('Mods', fileName);
-  if (C.find(inst, `workshop-${id}`)) C.remove(inst, `workshop-${id}`);
-  fs.mkdirSync(modsDir(inst), { recursive: true });
-  fs.copyFileSync(path.join(root, pick), path.join(inst.dir, rel));
+  // The download is copied into the server's Mods folder, then Steam's own copy is deleted so it isn't stored twice.
+  const { fileName, rel } = await W.withItem(TML_APP, id, ctx.log, (root, files) => {
+    const tmods = files.filter((f) => /\.tmod$/i.test(f)); if (!tmods.length) throw new Error('Download finished but no .tmod file was found.');
+    // Workshop items keep one folder per tModLoader version; take the newest.
+    tmods.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })); const pick = tmods[tmods.length - 1]; const name = path.basename(pick); const to = path.join('Mods', name);
+    if (C.find(inst, `workshop-${id}`)) C.remove(inst, `workshop-${id}`);
+    fs.mkdirSync(modsDir(inst), { recursive: true }); fs.copyFileSync(path.join(root, pick), path.join(inst.dir, to)); return { fileName: name, rel: to };
+  });
   writeEnabled(inst, [...readEnabled(inst), fileName.replace(/\.tmod$/i, '')]);
   const item = C.add(inst, { id: `workshop-${id}`, name: d.title, source: 'workshop', icon: d.preview_url, url: `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`, description: (d.description || '').replace(/\[[^\]]+\]/g, '').slice(0, 300), kind: 'mod', files: [rel], tags: ['workshop'], modName: fileName.replace(/\.tmod$/i, '') });
   ctx.log(`Installed "${d.title}".`);
@@ -283,19 +266,12 @@ module.exports = {
   content: {
     label: (inst) => (inst.flavor === 'tshock' ? 'Plugins' : 'Mods'),
     sources(inst) {
-      if (inst.flavor === 'tmodloader') return [{ id: 'workshop', name: 'Steam Workshop', description: 'tModLoader mods. Search, or paste a Workshop link/ID.' }];
-      if (inst.flavor === 'tshock') return [{ id: 'github', name: 'GitHub link', description: 'TShock plugins are shared on GitHub. Paste a release .zip/.dll link, or drop the file in.' }];
+      if (inst.flavor === 'tmodloader') return [{ id: 'workshop', name: 'Steam Workshop', description: 'tModLoader mods. Search, or paste a Workshop link/ID.', sorts: W.SORTS, filters: [{ id: 'tag', name: 'Type', options: ['New Content', 'Quality of Life', 'Gameplay Tweaks', 'Visual Tweaks', 'Audio Tweaks', 'World Generation', 'Library', 'Utility'].map((t) => ({ id: t, name: t })) }] }];
+      if (inst.flavor === 'tshock') return [{ id: 'github', name: 'GitHub link', linkOnly: true, description: 'TShock plugins are shared on GitHub. Paste a release .zip/.dll link, or drop the file in.' }];
       return [];
     },
     banner(inst) { return inst.flavor === 'vanilla' ? 'Vanilla Terraria cannot load mods. Create a tModLoader server for mods, or TShock for plugins.' : null; },
-    async search(inst, source, q) {
-      if (source === 'workshop') {
-        const id = (q || '').match(/(?:id=)?(\d{6,})/);
-        if (id) return (await workshopDetails([id[1]])).map((d) => ({ id: d.publishedfileid, name: d.title, description: (d.description || '').slice(0, 220), icon: d.preview_url, downloads: d.subscriptions, url: `https://steamcommunity.com/sharedfiles/filedetails/?id=${d.publishedfileid}` }));
-        return workshopSearch(q);
-      }
-      return [];
-    },
+    async search(inst, source, q, hub, o = {}) { return source === 'workshop' ? W.search(TML_APP, q, { page: o.page, sort: o.sort, tags: [(o.filter || {}).tag] }) : []; },
     async install(inst, source, item, ctx) {
       if (source === 'workshop') return workshopInstall(inst, item.id, ctx);
       throw new Error('Use "Add from file / link" for TShock plugins.');
