@@ -113,14 +113,19 @@ const updBusy = () => ['downloading', 'installing'].includes(UPD.phase);
 // Shows the prompt by itself once per new version, but never on top of another window or while someone is typing. The sidebar button stays.
 function drawUpdate(u) {
   UPD = u; const b = $('#updLink'); $('#verTxt').textContent = /^\d/.test(u.version) ? `BSSU ${u.version}` : 'BSSU (developer copy)';
-  b.classList.toggle('primary', !!u.available || updBusy()); b.hidden = !u.enabled && !u.available;
+  b.classList.toggle('primary', !!u.available || updBusy()); b.hidden = !u.canCheck;
   b.onclick = u.available ? openUpdate : checkUpdate;
   b.textContent = u.phase === 'downloading' ? `Downloading ${u.percent}%` : u.phase === 'installing' ? 'Updating…' : u.available ? 'Update available' : 'Check for updates';
   if ($('#dlg').open && $('#updBody')) return fillUpdate();
   const a = document.activeElement; const typing = a && a.matches('input:not([type=checkbox]), textarea, select');
   if (u.available && !updBusy() && S.hub.updatePrompt !== 'never' && S.hub.setupDone && !typing && !$('dialog[open]') && sessionStorage.updLater !== u.available.build) openUpdate();
 }
-const checkUpdate = act(async () => { const u = await api('/api/update/check', {}); drawUpdate(u); if (u.available) openUpdate(); else toast('BSSU is up to date.'); });
+const checkUpdate = act(async () => {
+  $('#updLink').textContent = 'Checking…'; let u = UPD;
+  try { u = await api('/api/update/check', {}); } finally { drawUpdate(u); }
+  if (u.available) openUpdate();
+  else toast(u.enabled ? `BSSU is up to date (${u.version}).` : `Newest version on GitHub: ${u.latest}. This is the developer copy, so it doesn't update itself.`);
+});
 function openUpdate() {
   if (!UPD.available) return;
   $('#dlgBody').innerHTML = '<div class="dlghead"><h2 style="margin:0">BSSU update</h2></div><div class="dlgbody" id="updBody"></div><div class="dlgfoot" id="updFoot"></div>';
@@ -711,7 +716,7 @@ async function tabOverview(s, el) {
 // ---- settings forms (shared by Overview quick settings and Settings tab)
 const SETFORM = {};
 function fieldHtml(f, attr = 'data-k') {
-  const a = `${attr}="${esc(f.key)}" data-type="${f.type}"`;
+  const a = `${attr}="${esc(f.key)}" data-type="${f.type}" data-label="${esc(f.label)}"`;
   if (f.type === 'bool') return `<input type="checkbox" class="toggle" ${a} ${f.value ? 'checked' : ''}>`;
   if (f.type === 'select') { const opts = f.options.includes(String(f.value)) ? f.options : [String(f.value), ...f.options]; return `<select ${a}>${opts.map((o, i) => `<option value="${esc(o)}" ${String(o) === String(f.value) ? 'selected' : ''}>${esc(f.optionLabels && f.optionLabels[f.options.indexOf(o)] !== undefined ? f.optionLabels[f.options.indexOf(o)] : o)}</option>`).join('')}</select>`; }
   if (f.type === 'num') return `<input type="number" step="any" ${a} value="${esc(f.value)}">`;
@@ -747,9 +752,10 @@ async function drawSettingsForm(s, el, quickOnly) {
     const show = () => { const [level, text] = rangeNote(f, i.value); n.textContent = text; n.style.color = level ? `var(--${level})` : ''; };
     i.addEventListener('input', show); show();
   });
-  $$('[data-k]', el).forEach((i) => i.addEventListener('input', () => {
+  $$('[data-k]', el).forEach((i) => i.addEventListener('input', (e) => {
     const k = i.dataset.k; const v = fieldValue(i);
     if (String(v) === String(F.saved[k])) delete F.draft[k]; else F.draft[k] = v;
+    if (e.isTrusted) F.error = '';
     drawSetNote();
   }));
   drawSetNote();
@@ -760,9 +766,10 @@ const fieldValue = (i) => (i.dataset.type === 'bool' ? i.checked : i.dataset.typ
 function drawSetNote() {
   const id = S.route.id; const box = $('#setNote'); if (!box || S.route.view !== 'server') return;
   const n = Object.keys(formOf(id).draft).length; const wait = (S.status[id] || {}).needsRestart && stateOf(id) !== 'stopped';
-  const html = n ? `${n} unsaved change${n > 1 ? 's' : ''} <button class="btn sm" id="setUndo">Undo</button>` : wait ? 'Saved. The server uses the new settings after a restart.' : '';
+  const err = formOf(id).error; box.style.color = err ? 'var(--bad)' : '';
+  const html = err ? `<b>${esc(err)}</b>${n ? ' <button class="btn sm" id="setUndo">Undo changes</button>' : ''}` : n ? `${n} unsaved change${n > 1 ? 's' : ''} <button class="btn sm" id="setUndo">Undo</button>` : wait ? 'Saved. The server uses the new settings after a restart.' : '';
   if (box.dataset.last === html) return; box.dataset.last = html; box.innerHTML = html;
-  if (n) $('#setUndo').onclick = act(async () => { formOf(id).draft = {}; await syncForm(id); drawSetNote(); });
+  if (n) $('#setUndo').onclick = act(async () => { formOf(id).draft = {}; formOf(id).error = ''; await syncForm(id); drawSetNote(); });
 }
 // Puts the server's current values into the open form. Fields with unsaved changes are left alone.
 async function syncForm(id) {
@@ -777,7 +784,19 @@ async function syncForm(id) {
 }
 async function saveSettings(s) {
   const F = formOf(s.id); const sent = { ...F.draft }; if (!Object.keys(sent).length) return false;
-  await api(`/api/i/${s.id}/settings`, sent);
+  const before = F.saved; F.error = '';
+  try {
+    await api(`/api/i/${s.id}/settings`, sent);
+    // Read it back, so "Saved" is only ever said when the server really has the new values.
+    const now = await api(`/api/i/${s.id}/settings`); const val = Object.fromEntries(now.map((f) => [f.key, f.value]));
+    const lost = now.filter((f) => f.key in sent && sent[f.key] !== '' && String(val[f.key]) === String(before[f.key]) && String(val[f.key]) !== String(sent[f.key]));
+    if (lost.length) throw new Error(`The server's settings file still has the old value for ${lost.map((f) => f.label).join(', ')}. Another program may be changing it.`);
+  } catch (e) {
+    // One refused number stops the whole save, so this stays next to the Save button and the field is shown.
+    F.error = `Nothing was saved. ${e.message}`; drawSetNote(); $('#setNote').scrollIntoView({ block: 'center' });
+    const bad = $$('[data-setform] [data-k]').find((i) => i.dataset.k in sent && e.message.startsWith(i.dataset.label)); if (bad) bad.focus();
+    throw new Error(F.error);
+  }
   for (const k of Object.keys(sent)) if (F.draft[k] === sent[k]) delete F.draft[k];
   await syncForm(s.id); await refreshInstances(); drawSetNote(); return true;
 }
@@ -1098,7 +1117,7 @@ async function renderHubSettings() {
   drawNetwork($('#netCard'));
   drawAppearance($('#themeCard'));
   drawStartup($('#startCard'));
-  api('/api/update').then((u) => { if (!$('#updVer')) return; $('#updVer').textContent = u.version; $('#updCheck').hidden = !u.enabled; }).catch(() => {});
+  api('/api/update').then((u) => { if (!$('#updVer')) return; $('#updVer').textContent = u.version; $('#updCheck').hidden = !u.canCheck; }).catch(() => {});
   $('#updCheck').onclick = checkUpdate;
   $('#updAsk').onchange = act(async (e) => { const v = e.target.checked ? 'ask' : 'never'; await api('/api/hub', { updatePrompt: v }); S.hub.updatePrompt = v; }, 'Saved');
   $('#cfF').onsubmit = act(async (e) => { e.preventDefault(); await api('/api/hub', { curseforgeKey: $('#cfK').value }); $('#cfK').value = ''; renderHubSettings(); }, 'Key saved');
