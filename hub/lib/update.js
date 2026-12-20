@@ -14,11 +14,12 @@ const MAX = 300 * 1024 * 1024;
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return ''; } };
 const build = readText(path.join(U.HUB, 'build.txt')); // missing in the developer's own copy, which never updates itself
 const verName = (b) => (/^\d{14}$/.test(b) ? `${b.slice(0, 4)}.${b.slice(4, 6)}.${b.slice(6, 8)}.${b.slice(8, 12)}` : 'developer copy');
+const number = readText(path.join(U.HUB, 'version.txt')); // 1.0, 1.01 ... set by publish.ps1; the build time still decides what's newer
 const enabled = !!(CFG.url && CFG.key && build);
 
 let hooks = { emit() {}, launch: async () => {}, busy: () => [] };
 let manifest = null; let checkedAt = 0; let checking = null;
-const state = { enabled, version: verName(build), phase: 'idle', percent: 0, error: '', available: null };
+const state = { enabled, version: number ? number + (build ? '' : ' (developer copy)') : verName(build), phase: 'idle', percent: 0, error: '', available: null };
 const set = (o) => { Object.assign(state, o); hooks.emit('update', state); };
 const get = () => state;
 
@@ -43,7 +44,7 @@ function check(force) {
     const data = await grab('update.json'); const sig = Buffer.from((await grab('update.json.sig')).toString('utf8'), 'base64');
     const m = verify(data, sig); checkedAt = Date.now();
     manifest = m.build > build ? m : null;
-    set({ available: manifest && { build: m.build, version: verName(m.build), notes: String(m.notes || '').slice(0, 4000), size: m.size } });
+    set({ available: manifest && { build: m.build, version: /^\d{1,3}\.\d{1,2}$/.test(m.version) ? m.version : verName(m.build), notes: String(m.notes || '').slice(0, 4000), size: m.size } });
     return state;
   })().finally(() => { checking = null; });
   return checking;

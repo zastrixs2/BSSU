@@ -1,6 +1,7 @@
 ﻿# Builds  E:\GameServers\dist\BSSU-Setup.exe  - a single file you can send to friends.
 # It packs the hub (code + UI + desktop app), README/HANDOFF and a portable Node.js into payload.zip,
 # then compiles Setup.cs with that zip embedded. No user data (hub\data), servers or worlds are included.
+param([string]$Version)   # set by publish.ps1; without it the installer carries the last published number
 $ErrorActionPreference = 'Stop'
 $here  = Split-Path -Parent $MyInvocation.MyCommand.Path      # hub\installer
 $hub   = Split-Path -Parent $here                              # hub
@@ -22,6 +23,8 @@ foreach ($f in 'README.md', 'HANDOFF.md') { Copy-Item (Join-Path $root $f) $stag
 $build = (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
 [IO.File]::WriteAllText("$stage\hub\build.txt", $build)
 [IO.File]::WriteAllText("$dist\build.txt", $build)
+if (-not $Version -and (Test-Path (Join-Path $hub 'version.txt'))) { $Version = [IO.File]::ReadAllText((Join-Path $hub 'version.txt')).Trim() }
+if ($Version) { [IO.File]::WriteAllText("$stage\hub\version.txt", $Version) }
 
 $zip = Join-Path $here 'payload.zip'
 Remove-Item $zip -ErrorAction SilentlyContinue

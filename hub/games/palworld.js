@@ -283,9 +283,11 @@ function askEditor(inst, verb, who, extra = []) {
   };
   const p = (editorQueue[inst.id] || Promise.resolve()).then(run, run); editorQueue[inst.id] = p.catch(() => {}); return p;
 }
+// Stat points a player's level gives, at this server's points-per-level setting (used to ask before going over).
+const withEarned = (inst, now) => ({ ...now, earned: Math.max(0, now.level - 1) * tweakValue(inst, 'pointsPerLevel') });
 const playerStats = {
   state: (inst) => ({ on: editorReady(inst), enabled: changedTweaks(inst).length > 0, fields: statFields(inst) }),
-  get: (inst, who) => askEditor(inst, 'get', who),
+  get: async (inst, who) => withEarned(inst, await askEditor(inst, 'get', who)),
   async set(inst, who, values, ctx) {
     const lines = [];
     for (const f of statFields(inst)) {
@@ -294,7 +296,7 @@ const playerStats = {
       if (!Number.isInteger(Number(values[f.key]))) throw new Error(`${f.label} must be a whole number.`);
       lines.push(`${f.key}=${Number(values[f.key])}`);
     }
-    if (!lines.length) return askEditor(inst, 'get', who);
+    if (!lines.length) return playerStats.get(inst, who);
     // One world backup per server run, before the first edit: stat points are saved with the character.
     const started = fs.statSync(path.join(tweakDir(inst), 'status.txt')).mtimeMs;
     if (editBackups[inst.id] !== started && ctx && ctx.backup) { ctx.backup(); editBackups[inst.id] = started; }
@@ -302,7 +304,7 @@ const playerStats = {
     const missed = lines.filter((l) => { const [k, v] = l.split('='); return now[k] !== Number(v); });
     if (missed.length) throw new Error(`The game didn't accept: ${missed.join(', ')}. It allows 50 points per stat, including bonus points.`);
     if (ctx) ctx.log(`Stats changed for ${who.name || who.uid}: ${lines.join(', ')}.`);
-    return now;
+    return withEarned(inst, now);
   },
 };
 
@@ -473,6 +475,7 @@ module.exports = {
         const t = k.startsWith('tweak.') && TWEAKS[k.slice(6)];
         if (t && t.ok && v !== '' && v != null) checkRange(t.label, v, t);
         if (RANGES[k]) checkRange(pretty(k), v, RANGES[k]);
+        else if (!t && v === '' && /^-?\d+(\.\d+)?$/.test(s[k] || '')) throw new Error(`${pretty(k)} needs a number.`);
       }
       for (const [k, v] of Object.entries(values)) {
         if (k.startsWith('tweak.')) { setTweak(inst, k.slice(6), v); continue; }

@@ -446,6 +446,8 @@ module.exports = {
   async ban(inst, id, ctx) { ctx.send(`ban ${id}`); },
   playerActions: [{ label: 'Op', cmd: 'op {id}' }, { label: 'Deop', cmd: 'deop {id}' }],
 
+  // Options and the Settings tab show the same port and player limit.
+  onOptionsChanged(inst) { if (fs.existsSync(propsFile(inst))) U.writeKV(propsFile(inst), { 'server-port': inst.port, 'max-players': inst.maxPlayers }); },
   settings: {
     get(inst) {
       const p = props(inst);

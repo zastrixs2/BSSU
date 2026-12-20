@@ -222,7 +222,7 @@ static class Installer {
     string self = Path.Combine(dir, "Setup.exe"), me = Assembly.GetExecutingAssembly().Location;
     try { if (!string.Equals(me, self, StringComparison.OrdinalIgnoreCase)) File.Copy(me, self, true); } catch { }
     using (var k = Registry.CurrentUser.CreateSubKey(UninstKey)) {
-      k.SetValue("DisplayName", AppName); k.SetValue("DisplayVersion", "1.0"); k.SetValue("Publisher", AppName);
+      k.SetValue("DisplayName", AppName); string vf = Path.Combine(dir, "hub", "version.txt"); k.SetValue("DisplayVersion", File.Exists(vf) ? File.ReadAllText(vf).Trim() : "1.0"); k.SetValue("Publisher", AppName);
       k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", Path.Combine(dir, "hub", "app", "BSSU.exe"));
       k.SetValue("UninstallString", "\"" + self + "\" /uninstall"); k.SetValue("NoModify", 1); k.SetValue("NoRepair", 1);
     }

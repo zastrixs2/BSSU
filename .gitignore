@@ -9,6 +9,7 @@
 !/hub/server.js
 !/hub/start-hub.vbs
 !/hub/update.json
+!/hub/version.txt
 !/hub/lib/
 !/hub/games/
 !/hub/public/

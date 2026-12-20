@@ -175,11 +175,21 @@ Each module can export `modpack: { accept, formats, sources: [{id, name, kind: '
 - `hub/build.txt` (in the payload only) is the build time, used to warn before a downgrade.
 - Title bar: `applyTheme` in `hub.js` posts `titlebar:<bg>:<text>` to the desktop app, which colours its window through `DwmSetWindowAttribute`.
 
+## 12l. Settings pages
+
+Quick settings and the Settings tab share `SETFORM[id]` in `hub.js` (`saved` from the server, `draft` = not saved yet), so a change typed in one shows in the other. Every save emits the `settings` event and open pages update. `needsRestart` is set when settings are saved while the server runs.
+
+## 12k. When BSSU starts a server by itself
+
+Only three cases, each logged in the server's console: `--boot` with `autoStart` on, resuming what ran before a BSSU restart/update (`resume.json`, under 10 minutes old), and a crash (non-zero exit code with `autoRestart` on). Opening the app never starts one. Stop cancels a pending crash restart.
+
 ## 12j. Updates over the internet
 
 - `hub/update.json` = `{ url, key }`: the GitHub "latest release" download folder and the public signing key. A copy without `hub/build.txt` (the source folder) never updates itself.
 - `lib/update.js` fetches `update.json` + `update.json.sig` from the release every 5 minutes, checks the Ed25519 signature, and offers the build if it is newer. On "Update now" it downloads `BSSU-Setup.exe`, checks size and SHA-256 against the signed file, and runs it with `/update /dir=`. Never weaken these checks.
+- Updates only ever install after a click. `updatePrompt: 'never'` in `hub.json` stops the pop-up; `#ver` in the bottom right always shows the version and the update button.
 - The installer reopens the app if it was open. If it fails it writes `data/update-error.txt`, which the hub shows.
+- Versions: `publish.ps1` takes the highest `vN.NN` tag on GitHub and adds 0.01 (1.0, 1.01 ... 1.99). `-Major` starts 2.0, and only when the owner says so. The number is in `hub/version.txt`, the signed `update.json` and the tag. `build.txt` (time) still decides what is newer, so copies from the old date-named release update too.
 - Release: `hub/installer/publish.ps1 -Notes "..."`. It builds, signs (`sign-update.js`), pushes and creates the GitHub release (`github.js`, using Git's saved GitHub sign-in). The GitHub front page is `.github/README.md`.
 - The private key is `%USERPROFILE%\.bssu\update-key.pem`. Never commit or share it. If it is lost, installed copies can't be updated online again.
 

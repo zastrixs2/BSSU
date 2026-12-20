@@ -83,17 +83,20 @@ function connect() {
   es.onopen = () => {
     $('#conn').textContent = 'Connected';
     if (UPD.phase === 'installing') return location.reload(); // BSSU is back after an update
+    if (S.route && S.route.view === 'server') syncForm(S.route.id).catch(() => {});
     checkUiVersion(); api('/api/update').then(drawUpdate).catch(() => {});
   };
   es.addEventListener('update', (ev) => drawUpdate(JSON.parse(ev.data)));
   es.onerror = () => { $('#conn').textContent = 'Hub offline — retrying…'; };
   es.addEventListener('state', (ev) => {
     const d = JSON.parse(ev.data);
-    S.status[d.inst] = { ...(S.status[d.inst] || {}), state: d.state };
+    S.status[d.inst] = { ...(S.status[d.inst] || {}), state: d.state, ...(d.state === 'starting' ? { needsRestart: false } : {}) };
     const i = inst(d.inst); if (i) i.state = d.state;
     renderTree(); updateLive();
     if (d.state === 'stopped' && S.route.view === 'server' && S.route.id === d.inst) refreshInstances();
   });
+  // Settings were saved somewhere (this page, another window, Options): show the new values here too.
+  es.addEventListener('settings', (ev) => { const d = JSON.parse(ev.data); S.status[d.inst] = { ...(S.status[d.inst] || {}), needsRestart: d.needsRestart }; syncForm(d.inst).catch(() => {}); drawSetNote(); });
   es.addEventListener('stats', (ev) => { S.status = JSON.parse(ev.data); renderTree(); updateLive(); });
   es.addEventListener('log', (ev) => {
     const e = JSON.parse(ev.data); if (!e.inst) return;
@@ -109,12 +112,15 @@ let UPD = {};
 const updBusy = () => ['downloading', 'installing'].includes(UPD.phase);
 // Shows the prompt by itself once per new version, but never on top of another window or while someone is typing. The sidebar button stays.
 function drawUpdate(u) {
-  UPD = u; const b = $('#updLink'); b.hidden = !(u.available || updBusy()); b.onclick = openUpdate;
-  b.textContent = u.phase === 'downloading' ? `Downloading ${u.percent}%` : u.phase === 'installing' ? 'Updating…' : 'Update available';
+  UPD = u; const b = $('#updLink'); $('#verTxt').textContent = /^\d/.test(u.version) ? `BSSU ${u.version}` : 'BSSU (developer copy)';
+  b.classList.toggle('primary', !!u.available || updBusy()); b.hidden = !u.enabled && !u.available;
+  b.onclick = u.available ? openUpdate : checkUpdate;
+  b.textContent = u.phase === 'downloading' ? `Downloading ${u.percent}%` : u.phase === 'installing' ? 'Updating…' : u.available ? 'Update available' : 'Check for updates';
   if ($('#dlg').open && $('#updBody')) return fillUpdate();
   const a = document.activeElement; const typing = a && a.matches('input:not([type=checkbox]), textarea, select');
-  if (u.available && !updBusy() && S.hub.setupDone && !typing && !$('dialog[open]') && sessionStorage.updLater !== u.available.build) openUpdate();
+  if (u.available && !updBusy() && S.hub.updatePrompt !== 'never' && S.hub.setupDone && !typing && !$('dialog[open]') && sessionStorage.updLater !== u.available.build) openUpdate();
 }
+const checkUpdate = act(async () => { const u = await api('/api/update/check', {}); drawUpdate(u); if (u.available) openUpdate(); else toast('BSSU is up to date.'); });
 function openUpdate() {
   if (!UPD.available) return;
   $('#dlgBody').innerHTML = '<div class="dlghead"><h2 style="margin:0">BSSU update</h2></div><div class="dlgbody" id="updBody"></div><div class="dlgfoot" id="updFoot"></div>';
@@ -128,9 +134,10 @@ function fillUpdate() {
     ${updBusy() ? `<div class="meter" style="margin:14px 0 8px"><i style="width:${u.phase === 'installing' ? 100 : u.percent}%"></i></div><div class="muted">${u.phase === 'installing' ? 'Installing. BSSU closes and opens again by itself.' : `Downloading ${u.percent}%`}</div>`
     : `${live.length ? `<div class="banner">${live.map((i) => esc(i.name)).join(', ')} ${live.length > 1 ? 'are' : 'is'} running. Updating saves and stops ${live.length > 1 ? 'them' : 'it'}, then starts ${live.length > 1 ? 'them' : 'it'} again. Players are disconnected for a few minutes.</div>` : ''}<div class="muted small">Your servers, worlds and settings stay as they are.</div>`}
     ${u.error ? `<div class="banner" style="margin-top:10px">${esc(u.error)}</div>` : ''}`;
-  $('#updFoot').innerHTML = updBusy() ? '' : '<button class="btn" id="updNo">Later</button><button class="btn primary" id="updYes">Update now</button>';
+  $('#updFoot').innerHTML = updBusy() ? '' : `${S.hub.updatePrompt === 'never' ? '' : '<button class="btn" id="updNever" title="Stop asking about updates">Never</button>'}<button class="btn" id="updNo">Later</button><button class="btn primary" id="updYes">${live.length ? `Stop server${live.length > 1 ? 's' : ''} & update` : 'Update now'}</button>`;
   if (updBusy()) return;
   $('#updNo').onclick = () => { sessionStorage.updLater = u.available.build; dlg.close(); };
+  if ($('#updNever')) $('#updNever').onclick = act(async () => { await api('/api/hub', { updatePrompt: 'never' }); S.hub.updatePrompt = 'never'; dlg.close(); }, "BSSU won't ask again. You can still update from the bottom right.");
   $('#updYes').onclick = act(async () => { $('#updYes').disabled = true; drawUpdate(await api('/api/update/install', {})); });
 }
 
@@ -308,8 +315,8 @@ document.addEventListener('contextmenu', (e) => {
       { label: 'Copy invite message', run: async () => copyText(await inviteText(s, await joinInfo(s))) },
       '-',
       { label: 'Start', disabled: on || busy, run: () => api(`/api/i/${s.id}/start`, {}) },
-      { label: 'Stop', disabled: !on, run: () => api(`/api/i/${s.id}/stop`, {}) },
-      { label: 'Restart', disabled: !on, run: () => api(`/api/i/${s.id}/restart`, {}) },
+      { label: 'Stop', disabled: !on, run: async () => { if (confirmPower(s, 'stop')) await api(`/api/i/${s.id}/stop`, {}); } },
+      { label: 'Restart', disabled: !on, run: async () => { if (confirmPower(s, 'restart')) await api(`/api/i/${s.id}/restart`, {}); } },
       '-',
       { label: s.autoStart ? '✓ Start when PC starts' : 'Start when PC starts', run: async () => { await api(`/api/i/${s.id}/options`, { autoStart: !s.autoStart }); await refreshInstances(); render(); } },
       { label: 'Rename…', run: async () => { const n = prompt('New name for this server:', s.name); if (n && n.trim() && n.trim() !== s.name) { await api(`/api/i/${s.id}/options`, { name: n.trim() }); await refreshInstances(); render(); } } },
@@ -327,10 +334,15 @@ document.addEventListener('contextmenu', (e) => {
   ]);
 });
 
+function confirmPower(s, a) {
+  const n = (S.status[s.id] || {}).players;
+  return confirm(`${a === 'stop' ? 'Stop' : 'Restart'} ${s.name}?\n\nThe world is saved first. ${n ? `${n} player${n > 1 ? 's' : ''} will be disconnected.` : 'Anyone playing will be disconnected.'}`);
+}
 function bindCommon() {
   $$('[data-go]').forEach((el) => el.onclick = (e) => { if (e.target.closest('button,input,a,select')) return; location.hash = el.dataset.go; });
   $$('[data-act]').forEach((b) => b.onclick = act(async () => {
-    const { act: a, id } = b.dataset; b.disabled = true;
+    const { act: a, id } = b.dataset; if (['stop', 'restart'].includes(a) && !confirmPower(inst(id), a)) return;
+    b.disabled = true;
     if (a === 'install') location.hash = `#/s/${id}/console`;
     await api(`/api/i/${id}/${a}`, {});
   }));
@@ -357,7 +369,7 @@ function renderSys() {
   const ms = $$('#sys .meter'); setMeter(ms[0], r); setMeter(ms[1], sy.cpu != null ? sy.cpu / 100 : null);
 }
 function updateLive() {
-  renderSys();
+  renderSys(); drawSetNote();
   for (const s of S.instances) {
     const st = S.status[s.id] || {};
     const mh = memHealth(st, s.game);
@@ -590,14 +602,17 @@ async function renderServer(id, tab) {
       <div class="row">
         <label class="row small muted" title="Start this server automatically when Windows starts (not when you open or refresh the app)">Start when PC starts <input type="checkbox" class="toggle" id="bootT" ${s.autoStart ? 'checked' : ''}></label>
         <div class="ctrl" data-ctrl="${id}">${controlButtons(s)}</div>
-        <button class="btn" id="updBtn" title="Download the latest server files">Install / Update</button>
+        <button class="btn" id="updBtn" title="Downloads the newest ${esc(g.name)} server files for this server. It doesn't update BSSU: that's in the bottom right.">${s.installed ? 'Update' : 'Install'} ${esc(g.name)} files</button>
         <button class="btn danger" id="delBtn" title="Delete this server">Delete</button>
       </div>
     </div>
     <div class="tabs">${TABS.map(([t, l]) => `<a href="#/s/${id}/${t}" class="${t === tab ? 'active' : ''}">${t === 'content' ? esc(s.contentLabel || l) : l}</a>`).join('')}</div>
     <div id="tab"></div>`;
   $('#bootT').onchange = async (e) => { const on = e.target.checked; try { await api(`/api/i/${id}/options`, { autoStart: on }); await refreshInstances(); toast(on ? 'Will start when your PC starts.' : 'Won\'t start when your PC starts.'); } catch (err) { e.target.checked = !on; toast(err.message, true); } };
-  $('#updBtn').onclick = act(async () => { location.hash = `#/s/${id}/console`; await api(`/api/i/${id}/install`, {}); });
+  $('#updBtn').onclick = act(async () => {
+    if (stateOf(id) !== 'stopped') throw new Error(`Stop the server first, then update its ${g.name} files.`);
+    if (!confirm(`${s.installed ? 'Update' : 'Install'} the ${g.name} files for ${s.name}?\n\nThis downloads the newest ${g.name} server files for the version this server uses. Do it after ${g.name} gets an update, or if the server won't start. It can take a few minutes. Your worlds and settings stay.\n\nThis doesn't update BSSU itself. That's in the bottom right.`)) return;
+    location.hash = `#/s/${id}/console`; await api(`/api/i/${id}/install`, {}); });
   $('#delBtn').onclick = act(() => deleteServer(s));
   main.querySelector('.row.between').dataset.srv = id;   // right-click on the header shows the server menu too
   bindCommon();
@@ -670,7 +685,7 @@ async function tabOverview(s, el) {
     <div class="charts n${chartDefs(s).length}">${chartDefs(s).map((c) => `<div class="card chart"><div class="row between"><span class="muted small">${c.label}</span><b data-stat="${c.stat}">–</b></div>
       <div class="plot" data-plot="${c.key}"></div><div class="health" data-health="${c.stat}"></div></div>`).join('')}</div>
     <div class="card" style="margin-top:14px"><div class="row between"><h3 style="margin:0">Quick settings</h3>
-      <div class="row"><button class="btn" id="qsSave">Save</button><button class="btn primary" id="qsSaveR">Save & restart</button></div></div>
+      <div class="row"><span class="small muted" id="setNote"></span><a class="small" href="#/s/${s.id}/settings">All settings →</a><button class="btn" id="qsSave">Save</button><button class="btn primary" id="qsSaveR">Save & restart</button></div></div>
       <div class="form" id="qs" style="margin-top:12px"><span class="muted">Loading…</span></div></div>
     <div class="card" style="margin-top:14px"><h3>How players connect</h3><div class="muted" id="connect"></div></div>
     <div class="card" style="margin-top:14px"><div class="row between"><h3 style="margin:0">Recent console</h3><a href="#/s/${s.id}/console" class="small">Open console →</a></div><div class="mini-log" id="mini" style="margin-top:8px"></div></div>`;
@@ -690,12 +705,11 @@ async function tabOverview(s, el) {
   const log = await api(`/api/i/${s.id}/log`); S.logs[s.id] = log;
   $('#mini').textContent = log.slice(-14).map((e) => e.line).join('\n');
   await drawSettingsForm(s, $('#qs'), true);
-  $('#qsSave').onclick = act(() => saveSettingsForm(s, $('#qs')), 'Saved. Restart the server to apply.');
-  $('#qsSaveR').onclick = act(async () => { await saveSettingsForm(s, $('#qs')); await api(`/api/i/${s.id}/${stateOf(s.id) === 'stopped' ? 'start' : 'restart'}`, {}); }, 'Saved — restarting.');
+  bindSave(s, $('#qsSave'), $('#qsSaveR'));
 }
 
 // ---- settings forms (shared by Overview quick settings and Settings tab)
-const settingsCache = {};
+const SETFORM = {};
 function fieldHtml(f, attr = 'data-k') {
   const a = `${attr}="${esc(f.key)}" data-type="${f.type}"`;
   if (f.type === 'bool') return `<input type="checkbox" class="toggle" ${a} ${f.value ? 'checked' : ''}>`;
@@ -716,9 +730,10 @@ function rangeNote(f, v) {
 }
 const rangeHtml = (f) => f.ok ? `<div class="small muted" data-range="${esc(f.key)}" style="margin-top:4px"></div>` : '';
 async function drawSettingsForm(s, el, quickOnly) {
-  const fields = await api(`/api/i/${s.id}/settings`);
+  let fields = await api(`/api/i/${s.id}/settings`);
   if (!fields) { el.innerHTML = '<span class="muted">Settings appear after the server is installed (Minecraft: after its first start).</span>'; return; }
-  settingsCache[s.id] = Object.fromEntries(fields.map((f) => [f.key, f.value]));
+  const F = formOf(s.id); F.saved = Object.fromEntries(fields.map((f) => [f.key, f.value])); el.dataset.setform = s.id;
+  fields = fields.map((f) => (f.key in F.draft ? { ...f, value: F.draft[f.key] } : f));
   const list = (quickOnly ? fields.filter((f) => f.quick) : fields).sort((a, b) => ((a.order < 0 ? 999 : a.order) - (b.order < 0 ? 999 : b.order)) || a.label.localeCompare(b.label));
   if (quickOnly) el.innerHTML = list.map((f) => f.type === 'bool' ? `<label class="inline" title="${esc(f.help || '')}">${esc(f.label)}${fieldHtml(f)}</label>` : `<label title="${esc(f.help || '')}">${esc(f.label)}${fieldHtml(f)}${rangeHtml(f)}</label>`).join('');
   else {
@@ -732,16 +747,47 @@ async function drawSettingsForm(s, el, quickOnly) {
     const show = () => { const [level, text] = rangeNote(f, i.value); n.textContent = text; n.style.color = level ? `var(--${level})` : ''; };
     i.addEventListener('input', show); show();
   });
+  $$('[data-k]', el).forEach((i) => i.addEventListener('input', () => {
+    const k = i.dataset.k; const v = fieldValue(i);
+    if (String(v) === String(F.saved[k])) delete F.draft[k]; else F.draft[k] = v;
+    drawSetNote();
+  }));
+  drawSetNote();
 }
-async function saveSettingsForm(s, el) {
-  const out = {}; const cur = settingsCache[s.id] || {};
+// Quick settings and the Settings tab share one set of values per server, including changes that aren't saved yet.
+const formOf = (id) => (SETFORM[id] = SETFORM[id] || { saved: {}, draft: {} });
+const fieldValue = (i) => (i.dataset.type === 'bool' ? i.checked : i.dataset.type === 'num' ? (i.value === '' ? '' : Number(i.value)) : i.value);
+function drawSetNote() {
+  const id = S.route.id; const box = $('#setNote'); if (!box || S.route.view !== 'server') return;
+  const n = Object.keys(formOf(id).draft).length; const wait = (S.status[id] || {}).needsRestart && stateOf(id) !== 'stopped';
+  const html = n ? `${n} unsaved change${n > 1 ? 's' : ''} <button class="btn sm" id="setUndo">Undo</button>` : wait ? 'Saved. The server uses the new settings after a restart.' : '';
+  if (box.dataset.last === html) return; box.dataset.last = html; box.innerHTML = html;
+  if (n) $('#setUndo').onclick = act(async () => { formOf(id).draft = {}; await syncForm(id); drawSetNote(); });
+}
+// Puts the server's current values into the open form. Fields with unsaved changes are left alone.
+async function syncForm(id) {
+  const el = $('[data-setform]'); if (!el || el.dataset.setform !== id) return;
+  const fields = await api(`/api/i/${id}/settings`); if (!fields || !el.isConnected) return;
+  const F = formOf(id); F.saved = Object.fromEntries(fields.map((f) => [f.key, f.value]));
   $$('[data-k]', el).forEach((i) => {
-    const k = i.dataset.k; let v;
-    if (i.dataset.type === 'bool') v = i.checked; else if (i.dataset.type === 'num') v = i.value === '' ? '' : Number(i.value); else v = i.value;
-    if (String(v) !== String(cur[k])) out[k] = v;
+    const k = i.dataset.k; if (k in F.draft || !(k in F.saved)) return;
+    if (i.dataset.type === 'bool') i.checked = F.saved[k] === true; else if (String(fieldValue(i)) !== String(F.saved[k])) i.value = F.saved[k];
+    i.dispatchEvent(new Event('input'));
   });
-  if (!Object.keys(out).length) return;
-  await api(`/api/i/${s.id}/settings`, out); await refreshInstances();
+}
+async function saveSettings(s) {
+  const F = formOf(s.id); const sent = { ...F.draft }; if (!Object.keys(sent).length) return false;
+  await api(`/api/i/${s.id}/settings`, sent);
+  for (const k of Object.keys(sent)) if (F.draft[k] === sent[k]) delete F.draft[k];
+  await syncForm(s.id); await refreshInstances(); drawSetNote(); return true;
+}
+function bindSave(s, save, saveRestart) {
+  save.onclick = act(async () => (await saveSettings(s) ? (stateOf(s.id) === 'stopped' ? 'Saved. Used from the next start.' : 'Saved. Restart the server to use the new settings.') : 'Nothing to save, no settings were changed.'), (m) => m);
+  saveRestart.onclick = act(async () => {
+    await saveSettings(s); const on = ['running', 'starting'].includes(stateOf(s.id));
+    if (on && !confirmPower(s, 'restart')) return 'Saved, but not restarted. The server uses the new settings after a restart.';
+    await api(`/api/i/${s.id}/${on ? 'restart' : 'start'}`, {}); return on ? 'Saved. Restarted.' : 'Saved. Starting.';
+  }, (m) => m);
 }
 
 // ---- console
@@ -911,12 +957,11 @@ async function openConfig(s, item) {
 
 // ---- settings tab
 async function tabSettings(s, el) {
-  el.innerHTML = `<div class="row between" style="margin-bottom:12px"><input id="sf" placeholder="Filter settings…" style="width:260px"><div class="row"><button class="btn" id="ss">Save</button><button class="btn primary" id="ssr">Save & restart</button></div></div>
+  el.innerHTML = `<div class="row between" style="margin-bottom:12px"><input id="sf" placeholder="Filter settings…" style="width:260px"><div class="row"><span class="small muted" id="setNote"></span><button class="btn" id="ss">Save</button><button class="btn primary" id="ssr">Save & restart</button></div></div>
     <div class="card" id="setList"><span class="muted">Loading…</span></div>`;
   await drawSettingsForm(s, $('#setList'), false);
   $('#sf').oninput = () => { const q = $('#sf').value.toLowerCase(); $$('[data-row]').forEach((r) => r.style.display = r.dataset.row.includes(q) ? '' : 'none'); };
-  $('#ss').onclick = act(() => saveSettingsForm(s, $('#setList')), 'Saved. Restart the server to apply.');
-  $('#ssr').onclick = act(async () => { await saveSettingsForm(s, $('#setList')); await api(`/api/i/${s.id}/${stateOf(s.id) === 'stopped' ? 'start' : 'restart'}`, {}); }, 'Saved — restarting.');
+  bindSave(s, $('#ss'), $('#ssr'));
 }
 
 // ---- players
@@ -930,10 +975,11 @@ async function tabPlayers(s, el) {
     const live = stateOf(s.id) !== 'stopped';
     box.innerHTML = `<div class="card row between" style="margin-bottom:12px"><div><b>Edit players' stats</b><div class="muted small">${ed.enabled ? 'Restart the server to finish turning this on.' : 'Change health, stamina, attack, carry weight and work speed for one player. BSSU backs up the world and adds the UE4SS mod loader. Players install nothing.'}${live ? ' Restarting disconnects everyone for a moment.' : ''}</div></div><button class="btn primary" id="seOn">${live ? (ed.enabled ? 'Restart now' : 'Turn on & restart') : 'Turn on'}</button></div>`;
     $('#seOn').onclick = act(async () => {
+      if (live && !confirmPower(s, 'restart')) return 'Nothing was changed.';
       if (!ed.enabled) await api(`/api/i/${s.id}/settings`, { 'tweak.playerEditor': true });
       if (live) await api(`/api/i/${s.id}/restart`, {});
-      await drawEditorSwitch();
-    }, live ? 'Restarting with stat editing on.' : 'On. It works the next time the server starts.');
+      await drawEditorSwitch(); return live ? 'Restarting with stat editing on.' : 'On. It works the next time the server starts.';
+    }, (m) => m);
   };
   const editStats = async (p, btn) => {
     const open = $('#edRow'); if (open) { const same = open.dataset.id === p.id; open.remove(); if (same) return; }
@@ -942,8 +988,14 @@ async function tabPlayers(s, el) {
     const tr = document.createElement('tr'); tr.id = 'edRow'; tr.dataset.id = p.id;
     tr.innerHTML = `<td colspan="3"><div class="muted small" style="margin:4px 0 8px">Stat points for <b>${esc(p.name)}</b> (level ${now.level}). Changes apply right away and are saved with the character.</div>
       ${ed.fields.map((f) => `<div class="setrow"><label>${esc(f.label)}</label><div><input type="number" step="1" min="${f.min}" max="${f.max}" data-st="${f.key}" value="${now[f.key]}"><div class="small muted" data-sn="${f.key}" style="margin-top:4px"></div></div></div>`).join('')}
+      <div class="small" id="edTotal" style="margin-top:10px"></div>
       <div class="row" style="margin:10px 0"><button class="btn primary" id="edSave">Save</button><button class="btn" id="edClose">Close</button></div></td>`;
     btn.closest('tr').after(tr);
+    // Any amount can be set, with or without the points. Going over what the level gives asks first.
+    const before = () => ed.fields.reduce((n, f) => n + (now[f.key] || 0), 0);
+    const total = () => $$('[data-st]', tr).reduce((n, i) => n + (Number(i.value) || 0), 0);
+    const showTotal = () => { const over = total() > now.earned; $('#edTotal').textContent = `${total()} points in total. Level ${now.level} normally gives ${now.earned}.${over ? ` That's ${total() - now.earned} over.` : ''}`; $('#edTotal').style.color = over ? 'var(--warn)' : 'var(--muted)'; };
+    tr.addEventListener('input', showTotal); showTotal();
     $$('[data-st]', tr).forEach((i) => {
       const f = ed.fields.find((x) => x.key === i.dataset.st); const n = $$('[data-sn]', tr).find((x) => x.dataset.sn === f.key);
       const show = () => { const [level, text] = rangeNote(f, i.value); n.textContent = (f.per && i.value !== '' ? `About +${(Number(i.value) * f.per).toLocaleString()} ${f.unit}. ` : '') + text; n.style.color = level ? `var(--${level})` : ''; };
@@ -952,8 +1004,10 @@ async function tabPlayers(s, el) {
     $('#edClose').onclick = () => tr.remove();
     $('#edSave').onclick = act(async () => {
       const values = {}; $$('[data-st]', tr).forEach((i) => { if (i.value !== String(now[i.dataset.st])) values[i.dataset.st] = i.value === '' ? '' : Number(i.value); });
-      Object.assign(now, await api(`/api/i/${s.id}/player-stats/set`, { ...who, values }));
-    }, 'Stats saved');
+      if (!Object.keys(values).length) return 'Nothing to change.';
+      if (total() > now.earned && total() > before() && !confirm(`${p.name} would have ${total()} stat points, but level ${now.level} normally gives ${now.earned}. That's ${total() - now.earned} more than they earned.\n\nGive them the extra points anyway?`)) return 'Not saved.';
+      Object.assign(now, await api(`/api/i/${s.id}/player-stats/set`, { ...who, values })); showTotal(); return 'Stats saved';
+    }, (m) => m);
   };
   const load = async () => {
     await drawEditorSwitch();
@@ -1037,6 +1091,7 @@ async function renderHubSettings() {
       <form class="row" id="cfF"><input id="cfK" type="password" placeholder="${S.hub.hasCurseforgeKey ? 'Saved (' + esc(S.hub.curseforgeKey) + ') — paste to replace' : 'Paste your API key'}" style="width:360px" autocomplete="off"><button class="btn primary">Save key</button></form></div>
     <div class="card" style="margin-top:14px"><div class="row between"><h3>About</h3><button class="btn sm" id="updCheck">Check for updates</button></div><div class="muted small" style="line-height:1.7">
       Version: <span id="updVer">…</span><br>
+      <label class="row" style="margin:4px 0"><input type="checkbox" class="toggle" id="updAsk" ${S.hub.updatePrompt === 'never' ? '' : 'checked'}> Ask me when there's an update</label>
       Hub address: <code>http://localhost:${S.hub.port}</code> (only reachable from this PC)<br>Folder: <code>${esc(S.hub.root)}</code> · Servers in <code>servers\\</code>, backups in <code>backups\\</code><br>
       Startup options are in the Startup section above.<br>
       For how it all works, see <code>${esc(S.hub.root)}\\HANDOFF.md</code>.</div></div>`;
@@ -1044,7 +1099,8 @@ async function renderHubSettings() {
   drawAppearance($('#themeCard'));
   drawStartup($('#startCard'));
   api('/api/update').then((u) => { if (!$('#updVer')) return; $('#updVer').textContent = u.version; $('#updCheck').hidden = !u.enabled; }).catch(() => {});
-  $('#updCheck').onclick = act(async () => { delete sessionStorage.updLater; const u = await api('/api/update/check', {}); drawUpdate(u); if (!u.available) toast('BSSU is up to date.'); });
+  $('#updCheck').onclick = checkUpdate;
+  $('#updAsk').onchange = act(async (e) => { const v = e.target.checked ? 'ask' : 'never'; await api('/api/hub', { updatePrompt: v }); S.hub.updatePrompt = v; }, 'Saved');
   $('#cfF').onsubmit = act(async (e) => { e.preventDefault(); await api('/api/hub', { curseforgeKey: $('#cfK').value }); $('#cfK').value = ''; renderHubSettings(); }, 'Key saved');
 }
 

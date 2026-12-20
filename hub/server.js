@@ -54,6 +54,7 @@ function log(instId, line, kind = 'out') {
   }
 }
 const hubLog = (m) => log(null, m, 'panel');
+const settingsChanged = (inst) => emit('settings', { inst: inst.id, needsRestart: !!rt(inst.id).needsRestart });
 function setState(inst, state) { rt(inst.id).state = state; emit('state', { inst: inst.id, state }); }
 
 function ctxFor(inst) {
@@ -102,7 +103,7 @@ async function startInst(inst) {
   const L = await g.launch(inst, ctx);
   saveInstances();
   log(inst.id, `Starting: ${path.basename(L.cmd)} ${L.args.join(' ')}`, 'panel');
-  r.wantStop = false; r.cache = {}; r.lastCpu = null;
+  r.wantStop = false; r.needsRestart = false; r.cache = {}; r.lastCpu = null;
   setState(inst, 'starting');
   r.startedAt = Date.now();
   const proc = spawn(L.cmd, L.args, { cwd: L.cwd, env: { ...process.env, ...(L.env || {}) }, windowsHide: true });
@@ -126,19 +127,20 @@ async function startInst(inst) {
     if (r.proc === proc) r.proc = null;
     log(inst.id, `Server exited (code ${code}).`, 'panel');
     setState(inst, 'stopped');
-    if (!r.wantStop && inst.autoRestart && Date.now() - r.startedAt > 5000) {
+    // Exit code 0 is a normal shutdown (for example from inside the game), not a crash: leave it stopped.
+    if (!r.wantStop && code !== 0 && inst.autoRestart && Date.now() - r.startedAt > 5000) {
       const now = Date.now(); r.restarts = r.restarts.filter((t) => now - t < 600e3);
       if (r.restarts.length >= 5) return log(inst.id, 'Crashed 5 times in 10 minutes; auto-restart paused.', 'err');
       r.restarts.push(now);
-      log(inst.id, 'Restarting in 10 seconds...', 'panel');
+      log(inst.id, 'It crashed. Restarting in 10 seconds (press Stop to cancel; turn this off in Options).', 'panel');
       setTimeout(() => { const i = instances.find((x) => x.id === inst.id); if (i && !rt(i.id).proc && !rt(i.id).wantStop) startInst(i).catch((e) => log(i.id, e.message, 'err')); }, 10000);
     }
   });
 }
 async function stopInst(inst) {
   const r = rt(inst.id);
+  r.wantStop = true; // also cancels a crash restart that is still counting down
   if (!r.proc) { if (r.state !== 'installing') setState(inst, 'stopped'); return; }
-  r.wantStop = true;
   setState(inst, 'stopping');
   log(inst.id, 'Saving and stopping...', 'panel');
   const p = r.proc;
@@ -209,7 +211,7 @@ async function allStatus() {
   const out = {};
   await Promise.all(instances.map(async (inst) => {
     const r = rt(inst.id); const g = gameOf(inst);
-    const s = { state: r.state, uptime: r.proc ? Date.now() - r.startedAt : 0, installed: g.installed(inst), port: inst.port, maxPlayers: inst.maxPlayers };
+    const s = { state: r.state, needsRestart: !!r.needsRestart, uptime: r.proc ? Date.now() - r.startedAt : 0, installed: g.installed(inst), port: inst.port, maxPlayers: inst.maxPlayers };
     if (r.proc && ps[r.proc.pid]) {
       const p = ps[r.proc.pid]; s.mem = p.mem;
       if (r.lastCpu) s.cpu = Math.max(0, (p.cpu - r.lastCpu.cpu) / ((Date.now() - r.lastCpu.t) / 1000) / os.cpus().length * 100);
@@ -363,6 +365,7 @@ route('POST', '/api/hub', async (b) => {
   if (typeof b.curseforgeKey === 'string' && !b.curseforgeKey.startsWith('••••')) hub.curseforgeKey = b.curseforgeKey.trim();
   if (['portforward', 'playit', 'lan'].includes(b.network)) hub.network = b.network;
   if (b.setupDone) hub.setupDone = true;
+  if (['ask', 'never'].includes(b.updatePrompt)) hub.updatePrompt = b.updatePrompt; // 'never' = don't pop up; the corner button still works
   // Appearance: { preset, vars: { '--accent': '#hex', ... }, radius, fontSize, icons: 'real'|'letters' }. null = back to default.
   if (b.theme === null) delete hub.theme;
   else if (b.theme && typeof b.theme === 'object') {
@@ -480,7 +483,7 @@ route('POST', '/api/i/:id/options', async (b, q, m) => {
   if ('maxPlayers' in b) i.maxPlayers = Math.max(1, Math.min(g.maxPlayersLimit, Math.round(Number(b.maxPlayers)) || 1));
   if ('port' in b) i.port = Number(b.port) || i.port;
   if (g.onOptionsChanged) g.onOptionsChanged(i);
-  saveInstances(); return publicInst(i);
+  saveInstances(); settingsChanged(i); return publicInst(i);
 });
 route('POST', '/api/i/:id/delete', async (b, q, m) => {
   const i = getInst(m.id); await stopInst(i);
@@ -500,7 +503,7 @@ route('POST', '/api/i/:id/kick', async (b, q, m) => { const i = getInst(m.id); a
 route('POST', '/api/i/:id/ban', async (b, q, m) => { const i = getInst(m.id); await gameOf(i).ban(i, b.id, ctxFor(i)); return { ok: true }; });
 
 route('GET', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).settings.get(i); });
-route('POST', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); gameOf(i).settings.set(i, b); saveInstances(); log(i.id, 'Settings saved. Restart the server to apply.', 'panel'); return { ok: true }; });
+route('POST', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); gameOf(i).settings.set(i, b); saveInstances(); const r = rt(i.id); r.needsRestart = !!r.proc; log(i.id, `Settings saved: ${Object.keys(b).map((k) => k.replace(/^tweak\./, '')).join(', ')}.${r.proc ? ' Restart the server to apply.' : ''}`, 'panel'); settingsChanged(i); return { ok: true }; });
 
 route('GET', '/api/i/:id/worlds', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).worlds.list(i); });
 route('POST', '/api/i/:id/worlds/create', async (b, q, m) => { const i = getInst(m.id); const r = gameOf(i).worlds.create(i, b); log(i.id, `New world "${b.name || r.id}" set as active. ${r.note || ''}`, 'panel'); return r; });
@@ -667,7 +670,7 @@ server.listen(hub.port, '127.0.0.1', async () => {
   const toStart = instances.filter((i) => gameOf(i).installed(i) && ((atBoot && i.autoStart) || (fresh && resume.ids.includes(i.id))));
   hubLog(atBoot ? 'Started with Windows.' : fresh ? 'Restarted — bringing back servers that were running.' : 'Started (servers stay as they are until you start them).');
   for (const inst of toStart) {
-    hubLog(`${atBoot && inst.autoStart ? 'Starting with Windows' : 'Resuming'}: ${inst.name}...`);
+    log(inst.id, atBoot && inst.autoStart ? 'Started by BSSU because "Start when PC starts" is on for this server.' : 'Started by BSSU because it was running before BSSU restarted or updated.', 'panel');
     startInst(inst).catch((e) => log(inst.id, `Auto-start failed: ${e.message}`, 'err'));
     await U.sleep(2000);
   }

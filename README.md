@@ -52,7 +52,7 @@ Send **`E:\GameServers\dist\BSSU-Setup.exe`** (about 34 MB). If they already hav
 They can uninstall it from Windows Settings → Apps, and it asks whether to keep their worlds.
 
 ## Updates
-BSSU checks for a new version while it's open and asks before installing it. Click **Update now**, or **Later** to keep the button in the sidebar. You can also check in Hub settings -> About. Running servers are saved, stopped and started again.
+BSSU checks for a new version while it's open and asks before installing it. It never updates or stops a server without a click. Choose **Update now**, **Later** (asks again next time) or **Never** (stops asking). The version and an update button are always in the bottom right, and Hub settings -> About turns the question back on. Running servers are saved, stopped and started again.
 
 ## Offline
 Version lists are saved whenever BSSU is online. Offline, you see the saved list and the date it was saved. Installed servers run fine offline.

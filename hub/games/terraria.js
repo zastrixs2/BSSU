@@ -167,6 +167,8 @@ module.exports = {
   async kick(inst, id, ctx) { ctx.send(inst.flavor === 'tshock' ? `kick "${id}"` : `kick ${id}`); },
   async ban(inst, id, ctx) { ctx.send(inst.flavor === 'tshock' ? `ban add "${id}"` : `ban ${id}`); },
 
+  // Options and the Settings tab show the same port and player limit.
+  onOptionsChanged(inst) { if (fs.existsSync(cfgFile(inst))) U.writeKV(cfgFile(inst), { port: inst.port, maxplayers: inst.maxPlayers }); },
   settings: {
     get(inst) {
       const c = cfg(inst); if (!Object.keys(c).length) return null;
