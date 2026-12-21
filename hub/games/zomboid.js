@@ -73,7 +73,7 @@ function field(e, inst, sandbox) {
     if (!opts.length) for (let i = 1; s[`Sandbox_${k}_option${i}`]; i++) opts.push([String(i), s[`Sandbox_${k}_option${i}`]]);
     if (opts.some((o) => o[0] === raw)) return { ...f, type: 'select', value: raw, options: opts.map((o) => o[0]), optionLabels: opts.map((o) => o[1]) };
   }
-  if (/^-?\d+(\.\d+)?$/.test(raw)) return { ...f, type: 'num', value: Number(raw), min: num(/Min: (-?[\d.]*\d)/), max: num(/Max: (-?[\d.]*\d)/) };
+  if (/^-?\d+(\.\d+)?$/.test(raw)) return { ...f, type: 'num', value: Number(raw), min: num(/Min: (-?[\d.]*\d)/), max: num(/Max: (-?[\d.]*\d)/), def: num(/Default: (-?[\d.]*\d)/) };
   return { ...f, type: 'text', value: raw };
 }
 

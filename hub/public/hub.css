@@ -204,3 +204,7 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .qs-toggle:hover { border-color: var(--panel3); }
 .qs-toggle span { line-height: 1.3; }
 .qs-toggle:has(.toggle:checked) { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); }
+.qs-help { display: block; font-size: 11.5px; line-height: 1.35; color: var(--muted); font-weight: 400; }
+.qs-toggle > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.qs-toggle .qs-help { font-size: 11px; }
+.qs-toggle { align-items: center; padding-top: 9px; padding-bottom: 9px; }

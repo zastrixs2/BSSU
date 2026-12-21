@@ -772,16 +772,17 @@ function fieldHtml(f, attr = 'data-k') {
 }
 // "Comfortable / Max" line under a number, with a warning while the typed value is outside it.
 function rangeNote(f, v) {
-  const base = `Comfortable: ${f.ok[0]} to ${f.ok[1]} · Max: ${f.max}`;
-  if (v === '') return ['', base];
+  const hard = f.min != null || f.max != null;
+  const base = [f.def !== undefined ? `Normal: ${f.def}` : '', f.ok ? `Comfortable: ${f.ok[0]} to ${f.ok[1]}` : '', f.max != null && f.max < 1e9 ? `Max: ${f.max}` : ''].filter(Boolean).join(' · ');
+  if (v === '' || !Number.isFinite(Number(v))) return ['', base];
   const n = Number(v);
-  if (n > f.max) return ['bad', `Too high, this won't save. ${base}`];
-  if (n < f.min) return ['bad', `Too low, this won't save. ${base}`];
-  if (n > f.ok[1]) return ['warn', `Higher than comfortable. ${base}`];
-  if (n < f.ok[0]) return ['warn', `Lower than comfortable. ${base}`];
+  if (f.max != null && n > f.max) return ['bad', `Too high, this won't save. ${base}`];
+  if (f.min != null && n < f.min) return ['bad', `Too low, this won't save. ${base}`];
+  if (f.ok && n > f.ok[1]) return ['warn', `Higher than comfortable${hard ? '' : ', it may lag or feel unfair'}. ${base}`];
+  if (f.ok && n < f.ok[0]) return ['warn', `Lower than comfortable. ${base}`];
   return ['', base];
 }
-const rangeHtml = (f) => f.ok ? `<div class="small muted" data-range="${esc(f.key)}" style="margin-top:4px"></div>` : '';
+const rangeHtml = (f) => (f.ok || f.def !== undefined) ? `<div class="small muted" data-range="${esc(f.key)}" style="margin-top:4px"></div>` : '';
 async function drawSettingsForm(s, el, quickOnly) {
   let fields = await api(`/api/i/${s.id}/settings`);
   if (!fields) { el.innerHTML = '<span class="muted">Settings appear after the server is installed (Minecraft: after its first start).</span>'; return; }
@@ -792,8 +793,8 @@ async function drawSettingsForm(s, el, quickOnly) {
     // Boxes and menus share one tidy grid; on/off switches get their own row of tiles below it.
     const tip = (f) => f.help ? ` title="${esc(f.help)}"` : '';
     const boxes = list.filter((f) => f.type !== 'bool'); const flips = list.filter((f) => f.type === 'bool');
-    el.innerHTML = (boxes.length ? `<div class="qs-fields">${boxes.map((f) => `<label class="qs-field"${tip(f)}><span class="qs-label">${esc(f.label)}</span>${fieldHtml(f)}${rangeHtml(f)}</label>`).join('')}</div>` : '')
-      + (flips.length ? `<div class="qs-toggles">${flips.map((f) => `<label class="qs-toggle"${tip(f)}><span>${esc(f.label)}</span>${fieldHtml(f)}</label>`).join('')}</div>` : '')
+    el.innerHTML = (boxes.length ? `<div class="qs-fields">${boxes.map((f) => `<label class="qs-field"${tip(f)}><span class="qs-label">${esc(f.label)}</span>${fieldHtml(f)}${rangeHtml(f)}${f.help ? `<span class="qs-help">${esc(f.help)}</span>` : ''}</label>`).join('')}</div>` : '')
+      + (flips.length ? `<div class="qs-toggles">${flips.map((f) => `<label class="qs-toggle"${tip(f)}><span>${esc(f.label)}${f.help ? `<small class="qs-help">${esc(f.help)}</small>` : ''}</span>${fieldHtml(f)}</label>`).join('')}</div>` : '')
       || '<span class="muted">This game has no quick settings. Use All settings.</span>';
   }
   else {

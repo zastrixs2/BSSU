@@ -583,7 +583,7 @@ route('POST', '/api/i/:id/access/:list', async (b, q, m) => {
   saveInstances(); return accessOf(i);
 });
 
-route('GET', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).settings.get(i); });
+route('GET', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); return require('./lib/settinghelp').describe(i.game, await gameOf(i).settings.get(i)); });
 route('POST', '/api/i/:id/settings', async (b, q, m) => { const i = getInst(m.id); gameOf(i).settings.set(i, b); saveInstances(); const r = rt(i.id); r.needsRestart = !!r.proc; log(i.id, `Settings saved: ${Object.keys(b).map((k) => k.replace(/^tweak\./, '')).join(', ')}.${r.proc ? ' Restart the server to apply.' : ''}`, 'panel'); settingsChanged(i); return { ok: true }; });
 
 route('GET', '/api/i/:id/worlds', async (b, q, m) => { const i = getInst(m.id); return gameOf(i).worlds.list(i); });
