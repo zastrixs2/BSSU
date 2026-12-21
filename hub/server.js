@@ -270,6 +270,7 @@ async function allStatus() {
       r.lastCpu = { cpu: p.cpu, t: Date.now() };
     }
     if (r.state === 'running') { try { Object.assign(s, await g.stats(inst, ctxFor(inst))); } catch {} }
+    try { s.handMods = g.content && g.content.blocked ? g.content.blocked(inst).length : 0; } catch { s.handMods = 0; } // mods the owner has to download by hand
     s.memBudget = memBudget(inst);
     if (r.proc && s.mem) remember(r, s);
     out[inst.id] = s;
@@ -605,6 +606,7 @@ route('GET', '/api/i/:id/content', async (b, q, m) => {
   const i = getInst(m.id); const g = gameOf(i);
   return { items: C.list(i).map((c) => ({ ...c, configFiles: g.content.configFiles(i, c) })), untracked: g.content.untracked(i), sources: await g.content.sources(i, hub), banner: g.content.banner(i), blocked: g.content.blocked ? g.content.blocked(i) : [], label: publicInst(i).contentLabel };
 });
+route('GET', '/api/i/:id/content/blocked', async (b, q, m) => { const i = getInst(m.id); const c = gameOf(i).content; return c && c.blocked ? c.blocked(i) : []; });
 route('POST', '/api/i/:id/content/blocked', async (b, q, m) => {
   const i = getInst(m.id); const c = gameOf(i).content; if (!c.findBlocked) return { found: [], left: [] };
   if (b.action === 'dismiss') { c.dismissBlocked(i); return { found: [], left: [] }; }

@@ -7,17 +7,23 @@ const path = require('path');
 const U = require('./util');
 
 const DIR = path.join(U.DATA, 'icons');
+// Icons that ship with BSSU win over downloaded ones: Hytale is not on Steam, and Steam's Project Zomboid icon is tiny.
+const BUNDLED = path.join(__dirname, '..', 'public', 'gameicons');
 const SOURCES = {
   palworld: { steam: 1623730 },
   terraria: { steam: 105600 },
   cs2: { steam: 730 }, gmod: { steam: 4000 }, tf2: { steam: 440 }, rust: { steam: 252490 }, zomboid: { steam: 108600 },
   minecraft: { icon: 'https://www.minecraft.net/favicon.ico' },
+  hytale: {},
 };
 
 const find = (game, kind) => {
-  if (!fs.existsSync(DIR)) return null;
-  const f = fs.readdirSync(DIR).find((x) => x.startsWith(`${game}-${kind}.`));
-  return f ? path.join(DIR, f) : null;
+  for (const d of [BUNDLED, DIR]) {
+    if (!fs.existsSync(d)) continue;
+    const f = fs.readdirSync(d).find((x) => x.startsWith(`${game}-${kind}.`));
+    if (f) return path.join(d, f);
+  }
+  return null;
 };
 
 async function ensure() {
@@ -49,6 +55,8 @@ function lookup(name) {
   const f = find(m[1], m[2] || 'icon');
   return f ? { file: f, type: MIME[path.extname(f)] || 'application/octet-stream' } : null;
 }
-const available = () => Object.fromEntries(Object.keys(SOURCES).map((g) => [g, { icon: !!find(g, 'icon'), header: !!find(g, 'header') }]));
+// v changes when the icon file changes, so the page asks for the new one instead of a cached old one.
+const stamp = (f) => { try { return Math.round(fs.statSync(f).mtimeMs / 1000); } catch { return 0; } };
+const available = () => Object.fromEntries(Object.keys(SOURCES).map((g) => { const i = find(g, 'icon'); return [g, { icon: !!i, header: !!find(g, 'header'), v: i ? stamp(i) : 0 }]; }));
 
 module.exports = { ensure, lookup, available };

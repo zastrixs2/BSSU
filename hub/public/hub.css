@@ -208,3 +208,10 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .qs-toggle > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .qs-toggle .qs-help { font-size: 11px; }
 .qs-toggle { align-items: center; padding-top: 9px; padding-bottom: 9px; }
+/* "Mods to download yourself" window */
+.handdlg { width: min(560px, 94vw); }
+.handsteps { margin: 10px 0 14px; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.handsteps b { color: var(--text); }
+.handlist { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; margin-bottom: 12px; }
+.handrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; }
+.handrow > div { min-width: 0; } .handrow .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

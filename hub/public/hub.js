@@ -10,7 +10,7 @@ const gameInfo = (id) => S.games.find((g) => g.id === id) || { id, name: id, def
 const gicon = (g, big) => {
   const real = S.hub && S.hub.icons && S.hub.icons[g] && S.hub.icons[g].icon && !(S.hub.theme && S.hub.theme.icons === 'letters');
   const letter = esc(gameInfo(g).letter || '?'); const c = `background:var(--${g})`;
-  return real ? `<span class="gicon img ${g}${big ? ' big' : ''}"><img src="/icons/${g}" alt="" onerror="const p=this.parentNode;p.classList.remove('img');p.style='${c}';p.textContent='${letter}'"></span>`
+  return real ? `<span class="gicon img ${g}${big ? ' big' : ''}"><img src="/icons/${g}?v=${((S.hub && S.hub.icons && S.hub.icons[g]) || {}).v || 0}" alt="" onerror="const p=this.parentNode;p.classList.remove('img');p.style='${c}';p.textContent='${letter}'"></span>`
     : `<span class="gicon${big ? ' big' : ''}" style="${c}">${letter}</span>`;
 };
 
@@ -100,7 +100,7 @@ function connect() {
   });
   // Settings were saved somewhere (this page, another window, Options): show the new values here too.
   es.addEventListener('settings', (ev) => { const d = JSON.parse(ev.data); S.status[d.inst] = { ...(S.status[d.inst] || {}), needsRestart: d.needsRestart }; syncForm(d.inst).catch(() => {}); drawSetNote(); });
-  es.addEventListener('stats', (ev) => { S.status = JSON.parse(ev.data); renderTree(); updateLive(); });
+  es.addEventListener('stats', (ev) => { S.status = JSON.parse(ev.data); renderTree(); updateLive(); checkHandMods(); });
   es.addEventListener('log', (ev) => {
     const e = JSON.parse(ev.data); if (!e.inst) return;
     (S.logs[e.inst] = S.logs[e.inst] || []).push(e);
@@ -292,6 +292,54 @@ function ask(text, o = {}) {
     $('#askNo', d).onclick = () => end(null); if (o.alt) $('#askAlt', d).onclick = () => end('alt');
     d.showModal(); if (o.input !== undefined) $('#askIn', d).select(); else $(o.danger ? '#askNo' : '#askYes', d).focus();
   });
+}
+// ---- mods the owner has to download by hand (some CurseForge authors block other apps from downloading)
+// A window pops up as soon as a server has some. "Later" hides it until the list changes.
+const handKey = (id) => `bssu.handmods.${id}`;
+let handBusy = false;
+async function checkHandMods() {
+  if (handBusy || $('dialog[open]')) return;
+  for (const s of S.instances) {
+    const n = (S.status[s.id] || {}).handMods || 0;
+    if (!n) { localStorage.removeItem(handKey(s.id)); continue; }
+    handBusy = true;
+    try {
+      const list = await api(`/api/i/${s.id}/content/blocked`);
+      const sig = list.map((b) => b.fileId || b.fileName).sort().join(',');
+      if (list.length && localStorage.getItem(handKey(s.id)) !== sig && !$('dialog[open]')) { await handModsDialog(s, list); return; }
+    } catch {} finally { handBusy = false; }
+  }
+}
+function handModsDialog(s, list) {
+  const d = document.createElement('dialog'); d.id = 'handDlg'; d.className = 'handdlg'; document.body.append(d);
+  const draw = (note = '') => {
+    d.innerHTML = `<div class="dlghead"><h2 style="margin:0">${list.length} mod${list.length > 1 ? 's' : ''} to download yourself</h2><button class="btn sm" id="hdX" title="Later">✕</button></div>
+      <div class="dlgbody">
+        <p><b>${esc(s.name)}</b> needs ${list.length > 1 ? 'these mods' : 'this mod'}, but ${list.length > 1 ? 'their authors only allow' : 'its author only allows'} downloads from CurseForge's own website, so BSSU can't get ${list.length > 1 ? 'them' : 'it'} for you.</p>
+        <ol class="handsteps"><li>Click <b>Download</b> next to each mod. CurseForge opens and the file downloads after a few seconds.</li><li>Leave the files in your <b>Downloads</b> folder.</li><li>Come back and click <b>Check my Downloads folder</b>. BSSU finds them and puts them in the server.</li></ol>
+        <div class="handlist">${list.map((b) => `<div class="handrow"><div><b>${esc(b.name)}</b><div class="muted small">${esc(b.fileName)}</div></div><a class="btn sm" href="${esc(b.download)}" target="_blank">Download</a></div>`).join('')}</div>
+        ${note ? `<p class="small" style="color:var(--warn);margin-bottom:0">${esc(note)}</p>` : ''}
+        <p class="muted small" style="margin-bottom:0">The server may not start, or players may not be able to join, until these are added. You can also find this list on the server's Mods tab.</p>
+      </div>
+      <div class="dlgfoot"><button class="btn" id="hdSkip">Skip these</button><span style="flex:1"></span><button class="btn" id="hdLater">Later</button><button class="btn primary" id="hdFind">Check my Downloads folder</button></div>`;
+    const later = () => { localStorage.setItem(handKey(s.id), list.map((b) => b.fileId || b.fileName).sort().join(',')); d.close(); };
+    $('#hdX', d).onclick = $('#hdLater', d).onclick = later;
+    d.oncancel = (e) => { e.preventDefault(); later(); };
+    $('#hdFind', d).onclick = async () => {
+      const btn = $('#hdFind', d); btn.disabled = true; btn.textContent = 'Looking…';
+      try {
+        const r = await api(`/api/i/${s.id}/content/blocked`, { action: 'find' }); list = r.left;
+        if (!list.length) { d.close(); toast(`All ${r.found.length ? 'the mods are' : 'mods are'} in place. ${stateOf(s.id) === 'running' ? 'Restart the server to use them.' : 'The server is ready to start.'}`); return; }
+        draw(r.found.length ? `Added ${r.found.length}. ${list.length} still to go.` : "None of them are in your Downloads folder yet. Wait for the downloads to finish, then try again.");
+      } catch (e) { draw(e.message); }
+    };
+    $('#hdSkip', d).onclick = async () => {
+      if (!await ask("Skip these mods?\n\nThe server may not start without them, and players may not be able to join.", { yes: 'Skip them' })) { if (!d.open) d.showModal(); return; }
+      await api(`/api/i/${s.id}/content/blocked`, { action: 'dismiss' }).catch(() => {}); d.close();
+    };
+  };
+  draw();
+  return new Promise((done) => { d.onclose = () => { d.remove(); if (S.route.view === 'server' && S.route.id === s.id) render(); done(); }; d.showModal(); });
 }
 // Servers (sidebar, cards, server page header) get a menu with Start/Stop/Restart/Open/Rename/Delete.
 // Text boxes, and right-clicks directly on selected text, keep the normal Copy/Paste menu; elsewhere the app menu replaces the browser one.

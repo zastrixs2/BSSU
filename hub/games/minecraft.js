@@ -205,7 +205,14 @@ function findBlocked(inst, ctx, from = downloadsDir()) {
     // Same size and fingerprint as CurseForge lists, so a renamed copy still counts and a wrong file doesn't.
     const hit = jars.find((j) => (b.sha1 ? j.size === b.size && crypto.createHash('sha1').update(fs.readFileSync(j.p)).digest('hex') === b.sha1.toLowerCase() : j.n === b.fileName));
     if (!hit) continue;
-    const rel = path.join(dir, b.fileName); fs.mkdirSync(path.join(inst.dir, dir), { recursive: true }); fs.copyFileSync(hit.p, path.join(inst.dir, rel));
+    // Moved, not copied, so the file doesn't take up space twice. Another drive can't take a plain move: copy, then delete the download.
+    const rel = path.join(dir, b.fileName); const to = path.join(inst.dir, rel); fs.mkdirSync(path.join(inst.dir, dir), { recursive: true });
+    try { fs.renameSync(hit.p, to); } catch { fs.copyFileSync(hit.p, to); try { fs.rmSync(hit.p, { force: true }); } catch { ctx.log(`Couldn't delete ${hit.n} from your Downloads folder (it may be open somewhere). You can delete it yourself.`, 'err'); } }
+    jars = jars.filter((j) => j !== hit);
+    // Clicking Download twice leaves "name (1).jar": delete copies that are the exact same file too.
+    if (b.sha1) for (const j of jars.filter((x) => x.size === b.size)) {
+      try { if (crypto.createHash('sha1').update(fs.readFileSync(j.p)).digest('hex') === b.sha1.toLowerCase()) { fs.rmSync(j.p, { force: true }); jars = jars.filter((x) => x !== j); } } catch {}
+    }
     C.add(inst, { id: `curseforge-${b.modId}`, name: b.name, source: b.source, version: b.version, icon: b.icon, url: b.url, description: b.description, kind: MODDED.has(inst.flavor) ? 'mod' : 'plugin', files: [rel], tags: [b.source] });
     found.push(b.name); ctx.log(`Added "${b.name}" from your Downloads folder.`);
   }
