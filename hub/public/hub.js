@@ -739,7 +739,7 @@ async function tabOverview(s, el) {
       <div class="plot" data-plot="${c.key}"></div><div class="health" data-health="${c.stat}"></div></div>`).join('')}</div>
     <div class="card" style="margin-top:14px"><div class="row between"><h3 style="margin:0">Quick settings</h3>
       <div class="row"><span class="small muted" id="setNote"></span><a class="small" href="#/s/${s.id}/settings">All settings →</a><button class="btn" id="qsSave">Save</button><button class="btn primary" id="qsSaveR">Save & restart</button></div></div>
-      <div class="form" id="qs" style="margin-top:12px"><span class="muted">Loading…</span></div></div>
+      <div class="qs" id="qs"><span class="muted">Loading…</span></div></div>
     <div class="card" style="margin-top:14px"><h3>How players connect</h3><div class="muted" id="connect"></div></div>
     <div class="card" style="margin-top:14px"><div class="row between"><h3 style="margin:0">Recent console</h3><a href="#/s/${s.id}/console" class="small">Open console →</a></div><div class="mini-log" id="mini" style="margin-top:8px"></div></div>`;
   $$('[data-range-min]').forEach((b) => b.onclick = () => { chartMin = Number(b.dataset.rangeMin); $$('[data-range-min]').forEach((x) => x.classList.toggle('active', x === b)); drawCharts(); });
@@ -788,7 +788,14 @@ async function drawSettingsForm(s, el, quickOnly) {
   const F = formOf(s.id); F.saved = Object.fromEntries(fields.map((f) => [f.key, f.value])); el.dataset.setform = s.id;
   fields = fields.map((f) => (f.key in F.draft ? { ...f, value: F.draft[f.key] } : f));
   const list = (quickOnly ? fields.filter((f) => f.quick) : fields).sort((a, b) => ((a.order < 0 ? 999 : a.order) - (b.order < 0 ? 999 : b.order)) || a.label.localeCompare(b.label));
-  if (quickOnly) el.innerHTML = list.map((f) => f.type === 'bool' ? `<label class="inline" title="${esc(f.help || '')}">${esc(f.label)}${fieldHtml(f)}</label>` : `<label title="${esc(f.help || '')}">${esc(f.label)}${fieldHtml(f)}${rangeHtml(f)}</label>`).join('');
+  if (quickOnly) {
+    // Boxes and menus share one tidy grid; on/off switches get their own row of tiles below it.
+    const tip = (f) => f.help ? ` title="${esc(f.help)}"` : '';
+    const boxes = list.filter((f) => f.type !== 'bool'); const flips = list.filter((f) => f.type === 'bool');
+    el.innerHTML = (boxes.length ? `<div class="qs-fields">${boxes.map((f) => `<label class="qs-field"${tip(f)}><span class="qs-label">${esc(f.label)}</span>${fieldHtml(f)}${rangeHtml(f)}</label>`).join('')}</div>` : '')
+      + (flips.length ? `<div class="qs-toggles">${flips.map((f) => `<label class="qs-toggle"${tip(f)}><span>${esc(f.label)}</span>${fieldHtml(f)}</label>`).join('')}</div>` : '')
+      || '<span class="muted">This game has no quick settings. Use All settings.</span>';
+  }
   else {
     const row = (f) => `<div class="setrow" data-row="${esc((f.key + ' ' + f.label + ' ' + (f.help || '')).toLowerCase())}"><label title="${esc(f.key)}">${esc(f.label)}${f.help ? `<div class="muted small">${esc(f.help)}</div>` : ''}</label><div>${fieldHtml(f)}${rangeHtml(f)}</div></div>`;
     const groups = [...new Set(fields.map((f) => f.group).filter(Boolean))]; const rest = list.filter((f) => !f.group);
