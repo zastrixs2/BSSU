@@ -13,7 +13,7 @@ const HASHES = { '1.8.1.0': '1b9cd0f1e9f0ed9a072d18a1a548ea3b307b5f94b25559e0a58
 const EXE = 'Nitrox.Server.Subnautica.exe';
 const clean = (v) => String(v ?? '').replace(/[\r\n]/g, ' ').slice(0, 300);
 
-// ---- the owner's copy of the game (Steam, Epic, Microsoft Store, or the folder in Nitrox's own SUBNAUTICA_INSTALLATION_PATH variable)
+// ---- the owner's copy of the game: the folder they chose, else Steam, Epic, Microsoft Store or Nitrox's own SUBNAUTICA_INSTALLATION_PATH variable
 const isGame = (d) => !!d && fs.existsSync(path.join(d, 'Subnautica.exe')) && fs.existsSync(path.join(d, 'Subnautica_Data', 'Managed'));
 function epicCopy() {
   const dir = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests');
@@ -21,14 +21,33 @@ function epicCopy() {
   return files.map((f) => (U.readJSON(path.join(dir, f), null) || {}).InstallLocation).find(isGame);
 }
 const xboxCopy = () => 'CDEFGHIJ'.split('').map((d) => `${d}:\\XboxGames\\Subnautica\\Content`).find(isGame);
+const FOLDERS = path.join(U.DATA, 'gamefolders.json'); // { subnautica: folder }, one choice for all Subnautica servers on this PC
+const chosen = () => (U.readJSON(FOLDERS, null) || {}).subnautica || '';
 let seen = { at: 0, dir: null };
-function gameDir() {
+function autoDir() {
   if (Date.now() - seen.at < 15000) return seen.dir;
   const env = process.env.SUBNAUTICA_INSTALLATION_PATH; const s = steam.find(264710, isGame);
   seen = { at: Date.now(), dir: (isGame(env) && env) || (s && s.root) || epicCopy() || xboxCopy() || null }; return seen.dir;
 }
-const NOGAME = "BSSU can't find Subnautica on this PC. The server needs the game's own files, so install Subnautica from Steam, Epic Games or the Microsoft Store first.";
-const needGame = () => { seen.at = 0; const d = gameDir(); if (!d) throw new Error(NOGAME); return d; };
+// A chosen folder is never swapped for another copy without saying so.
+const gameDir = () => { const c = chosen(); return c ? (isGame(c) ? c : null) : autoDir(); };
+const problem = () => (chosen() ? `Subnautica isn't in the folder you chose anymore (${chosen()}). Choose its folder again in this server's Options.` : "BSSU can't find Subnautica on this PC. The server needs the game's own files, so install Subnautica from Steam, Epic Games or the Microsoft Store, or choose its folder in the Subnautica folder box (New server or Options).");
+const needGame = () => { seen.at = 0; const d = gameDir(); if (!d) throw new Error(problem()); return d; };
+const gameFolder = {
+  label: 'Subnautica folder', help: 'The folder with Subnautica.exe in it. Leave it empty to let BSSU find your Steam, Epic Games or Microsoft Store copy. BSSU only reads from it. Used by all Subnautica servers on this PC.',
+  state: () => ({ chosen: chosen(), found: autoDir() || '' }),
+  set(dir) {
+    const all = U.readJSON(FOLDERS, null) || {}; const d = String(dir || '').trim().replace(/^"|"$/g, '');
+    if (!d) { delete all.subnautica; U.writeJSON(FOLDERS, all); return; }
+    if (!path.isAbsolute(d)) throw new Error('Type the whole path of the folder, like D:\\Games\\Subnautica.');
+    // Also right when they pick the folder around the game, or one inside it.
+    const real = [d, path.join(d, 'Subnautica'), path.join(d, 'Content'), path.dirname(d)].map((x) => path.resolve(x)).find(isGame);
+    if (!real) throw new Error("That folder doesn't have Subnautica in it. Pick the one with Subnautica.exe and Subnautica_Data.");
+    all.subnautica = real; U.writeJSON(FOLDERS, all);
+  },
+};
+// Nitrox uses the folder saved in its own options before the one BSSU gives it.
+const nitroxPick = () => new Promise((res) => execFile('reg', ['query', 'HKCU\\SOFTWARE\\Nitrox', '/v', 'PreferredGamePath'], { windowsHide: true }, (e, out) => res(e ? '' : (String(out).match(/PreferredGamePath\s+REG_SZ\s+(.+)/) || [])[1]?.trim() || '')));
 
 // ---- Nitrox: one copy per version, shared by all Subnautica servers
 const nitrox = (v) => path.join(U.TOOLS, 'nitrox', U.safeName(v));
@@ -108,14 +127,15 @@ const mod = {
   id: 'subnautica', name: 'Subnautica', letter: 'S', color: '#1f9fc4',
   description: 'Subnautica co-op through the Nitrox mod. Needs Subnautica installed on this PC.',
   howto: 'Everyone needs Subnautica and the free Nitrox mod (nitrox.rux.gg), in the same version as the server. Start the game from Nitrox, choose Multiplayer, add the server with its address and port, then join.',
-  sizeNote: 'about 60 MB (plus your own copy of Subnautica)',
+  sizeNote: 'about 60 MB, plus your own copy of Subnautica',
   defaultPort: 11000, protocol: 'UDP', maxPlayersLimit: 100,
   flavors: [{ id: 'nitrox', name: 'Nitrox', description: 'The Subnautica multiplayer mod.', content: null }],
   versions: async () => [{ id: 'latest', label: 'Newest Nitrox' }],
   defaults: () => ({ maxPlayers: 8, keepBackups: 10 }),
   createFields: [{ key: 'gamemode', label: 'Game mode', type: 'select', options: MODES, optionLabels: MODE_LABELS }],
   applyCreate(inst, o) { needGame(); inst.world = 'My World'; if (MODES.includes(o.gamemode)) inst.startMode = o.gamemode; },
-  notice: () => (gameDir() ? null : NOGAME),
+  notice: () => (gameDir() ? null : problem()),
+  gameFolder,
 
   async install(inst, ctx) {
     const dir = needGame(); ctx.log(`Using the Subnautica installed in ${dir}. BSSU only reads from it.`);
@@ -129,8 +149,10 @@ const mod = {
     ctx.log(`Installed Nitrox ${rel.tag}. Everyone who joins needs Nitrox ${rel.tag} too.`);
   },
   installed: (inst) => hasNitrox(inst.nitrox),
-  async launch(inst) {
-    const game = needGame(); const other = await savesElsewhere();
+  async launch(inst, ctx) {
+    const game = needGame(); const pick = await nitroxPick();
+    if (isGame(pick) && path.resolve(pick).toLowerCase() !== path.resolve(game).toLowerCase()) ctx.log(`Nitrox's own options point to another Subnautica folder (${pick}), and Nitrox uses that one first. To use ${game}, choose it in Nitrox's options too.`, 'err');
+    const other = await savesElsewhere();
     if (other) throw new Error(`Nitrox on this PC is set to keep all its worlds in ${other}, so this server would open the wrong world. Remove "SavesFolderDir" from HKEY_CURRENT_USER\\SOFTWARE\\Nitrox in the Registry Editor, then start again.`);
     const net = await U.ensureDotnet(9); ready(inst); const c = cfg(inst); const dir = nitrox(inst.nitrox);
     return {

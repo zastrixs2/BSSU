@@ -165,7 +165,7 @@ Optional keys: `letter`, `color`, `steamIcon`; `portSpan` (how many ports in a r
 
 ### Subnautica (`games/subnautica.js`)
 - Nitrox's server (GitHub release, checksum checked) lives once per version in `tools/nitrox/<version>`; `inst.nitrox` says which one a server uses. Needs .NET 9 (`ensureDotnet(9)`).
-- It reads the world from an installed Subnautica. BSSU looks for Steam, Epic and Microsoft Store copies, or `SUBNAUTICA_INSTALLATION_PATH`, and never writes there. A `PreferredGamePath` in `HKCU\SOFTWARE\Nitrox` (set by Nitrox's launcher) wins over the folder BSSU passes.
+- It reads the world from an installed Subnautica. The owner can choose the folder (`gameFolder` in the module, saved in `hub/data/gamefolders.json`, `/api/games/:game/folder`); otherwise BSSU looks for Steam, Epic and Microsoft Store copies, or `SUBNAUTICA_INSTALLATION_PATH`, and never writes there. A `PreferredGamePath` in `HKCU\SOFTWARE\Nitrox` (set by Nitrox's launcher) wins over the folder BSSU passes.
 - `--data-path` keeps worlds in `<server>/data/saves/<world>`, each with its own `server.cfg`. `SavesFolderDir` in that registry key would override it, so `launch` refuses then.
 - Nitrox's defaults open the router port and make players from 127.0.0.1 admins (everyone, behind a tunnel). BSSU writes both as off.
 - **Not tested with a running game yet:** starting, players, kick and stop follow Nitrox 1.8.1.0's source code.

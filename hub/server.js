@@ -499,7 +499,19 @@ route('POST', '/api/playit/setup', async () => { hub.network = 'playit'; U.write
 route('POST', '/api/playit/start', async () => playit.start());
 route('POST', '/api/playit/stop', async () => playit.stop());
 route('POST', '/api/playit/reset', async () => playit.reset());
-route('GET', '/api/games', async () => Object.values(GAMES).map((g) => ({ id: g.id, name: g.name, description: g.description, flavors: g.flavors, defaultPort: defPort(g.id), standardPort: g.defaultPort, protocol: g.protocol, maxPlayersLimit: g.maxPlayersLimit, defaults: g.defaults(), letter: g.letter, color: g.color, howto: g.howto, connect: !!g.connect, createFields: g.createFields || [], modpacks: !!g.modpack, sizeNote: g.sizeNote || '', extraPorts: g.extraPorts || null, portSpan: g.portSpan || 1, signIn: g.signIn || '' })));
+route('GET', '/api/games', async () => Object.values(GAMES).map((g) => ({ id: g.id, name: g.name, description: g.description, flavors: g.flavors, defaultPort: defPort(g.id), standardPort: g.defaultPort, protocol: g.protocol, maxPlayersLimit: g.maxPlayersLimit, defaults: g.defaults(), letter: g.letter, color: g.color, howto: g.howto, connect: !!g.connect, createFields: g.createFields || [], modpacks: !!g.modpack, sizeNote: g.sizeNote || '', extraPorts: g.extraPorts || null, portSpan: g.portSpan || 1, signIn: g.signIn || '', gameFolder: g.gameFolder ? { label: g.gameFolder.label, help: g.gameFolder.help } : null })));
+// Where the game itself is installed, for servers that run from the owner's copy of it.
+const folderOf = (id) => { const f = (GAMES[id] || {}).gameFolder; if (!f) throw new Error("This game doesn't use a game folder."); return f; };
+route('GET', '/api/games/:game/folder', async (b, q, m) => folderOf(m.game).state());
+route('POST', '/api/games/:game/folder', async (b, q, m) => { const f = folderOf(m.game); f.set(b.folder); return f.state(); });
+let picking = false;
+route('POST', '/api/pick-folder', async (b) => {
+  if (picking) throw new Error('A folder window is already open. Look behind this one.'); picking = true;
+  const ps = `Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $o=New-Object Windows.Forms.Form -Property @{TopMost=$true}; [void]$o.Handle; $d=New-Object Windows.Forms.FolderBrowserDialog; $d.ShowNewFolderButton=$false; $d.Description=$env:BSSU_PICK_TEXT; if($env:BSSU_PICK_FROM){$d.SelectedPath=$env:BSSU_PICK_FROM}; if($d.ShowDialog($o) -eq 'OK'){[Console]::Write($d.SelectedPath)}`;
+  try {
+    return await new Promise((res, rej) => execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', ps], { windowsHide: true, timeout: 600000, env: { ...process.env, BSSU_PICK_TEXT: String(b.text || 'Choose a folder').slice(0, 100), BSSU_PICK_FROM: String(b.from || '') } }, (e, out) => (e ? rej(new Error("Couldn't open the folder window. Paste the folder's path instead.")) : res({ folder: String(out).trim() }))));
+  } finally { picking = false; }
+});
 route('GET', '/api/games/:game/versions', async (b, q, m) => versionsFor(m.game, q.get('flavor')));
 route('GET', '/api/instances', async () => instances.map(publicInst));
 route('GET', '/api/modpacks/:game', async (b, q, m) => { const p = modpackOf(m.game); return { accept: p.accept, formats: p.formats, sources: typeof p.sources === 'function' ? await p.sources(hub) : p.sources, createsServer: p.createsServer }; });

@@ -87,6 +87,7 @@ dialog .itemgrid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
 .form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
 .form label.inline { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
 .form input[type=text], .form input[type=number], .form input[type=password], .form select { width: 100%; }
+.form .gf { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
 .setrow { display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .setrow label { color: var(--muted); font-size: 13px; word-break: break-word; } .setrow input[type=text], .setrow input[type=number], .setrow select { width: 100%; max-width: 440px; }
 .banner { background: #2a2210; border: 1px solid #5a4a1c; color: #f3d48a; border-radius: var(--r); padding: 10px 14px; margin-bottom: 14px; }

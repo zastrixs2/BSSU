@@ -583,6 +583,20 @@ async function openPackDialog(gid, target) {
   });
 }
 
+// ---- where the game itself is installed, for servers that run from the user's own copy. save() sends it only if it changed.
+const folderField = (g) => (g.gameFolder ? `<div class="row" style="gap:8px;flex-wrap:nowrap"><input type="text" id="gfPath" autocomplete="off" spellcheck="false" style="flex:1;min-width:0" aria-label="${esc(g.gameFolder.label)}"><button type="button" class="btn" id="gfPick">Browse…</button></div>
+  <span class="small muted" id="gfNote">${esc(g.gameFolder.help)}</span>` : '');
+function wireFolder(g) {
+  const inp = $('#gfPath'); if (!inp) return { save: async () => {} }; let was = '';
+  const show = (st) => { was = inp.value = st.chosen; inp.placeholder = st.found ? `Found: ${st.found}` : 'Not found. Choose the folder.'; };
+  api(`/api/games/${g.id}/folder`).then((st) => { if (inp.isConnected) show(st); }).catch((e) => toast(e.message, true));
+  $('#gfPick').onclick = act(async () => {
+    const b = $('#gfPick'); b.disabled = true;
+    try { const r = await api('/api/pick-folder', { text: `Choose your ${g.gameFolder.label}`, from: inp.value || '' }); if (r.folder) inp.value = r.folder; } finally { b.disabled = false; }
+  });
+  return { save: async () => { if (inp.value.trim() !== was) show(await api(`/api/games/${g.id}/folder`, { folder: inp.value.trim() })); } };
+}
+
 // ---------------------------------------------------------------- create wizard
 async function openWizard(gid) {
   const g = S.games.find((x) => x.id === gid);
@@ -601,6 +615,7 @@ async function openWizard(gid) {
         ${isPack() ? '' : (g.createFields || []).map((f) => `<label>${esc(f.label)}${f.type === 'select'
           ? `<select data-cf="${f.key}">${f.options.map((o, i) => ((f.optionFlavor && f.optionFlavor[i] && f.optionFlavor[i] !== W.flavor) ? '' : `<option value="${esc(o)}">${esc(f.optionLabels ? f.optionLabels[i] : o)}</option>`)).join('')}</select>` : `<input type="text" data-cf="${f.key}" autocomplete="off">`}
           <span class="small" data-cfh="${f.key}">${linkify(f.help || '')}</span></label>`).join('')}
+        ${g.gameFolder ? `<div class="gf">${esc(g.gameFolder.label)}${folderField(g)}</div>` : ''}
         <label>Port (${g.protocol}) <span class="muted small">— editable; standard is ${g.standardPort || g.defaultPort}${g.extraPorts ? '. The next port is used too' : ''}</span><input type="number" id="wPort" min="1" max="65535" value="${nextFreePort(g)}"></label>
         <label>Max players (up to ${g.maxPlayersLimit})<input type="number" id="wMax" min="1" max="${g.maxPlayersLimit}" value="${g.defaults.maxPlayers}"></label>
         ${g.defaults.memoryMB ? `<label>Memory (RAM)<select id="wMem">${[2048, 3072, 4096, 6144, 8192, 12288, 16384].map((m) => `<option value="${m}" ${m === (isPack() ? 6144 : g.defaults.memoryMB) ? 'selected' : ''}>${m / 1024} GB</option>`).join('')}</select></label>` : ''}
@@ -660,13 +675,14 @@ async function openWizard(gid) {
     // The line under a choice says what it is, and picking a game mode fills in how many players it's made for.
     const fieldHelp = () => $$('[data-cf]').forEach((x) => { const f = g.createFields.find((y) => y.key === x.dataset.cf); if (f.optionHelp) $(`[data-cfh="${f.key}"]`).textContent = f.optionHelp[f.options.indexOf(x.value)] || ''; });
     $$('select[data-cf]').forEach((x) => x.onchange = () => { fieldHelp(); const f = g.createFields.find((y) => y.key === x.dataset.cf); const n = f.optionPlayers && f.optionPlayers[f.options.indexOf(x.value)]; if (n) $('#wMax').value = n; }); fieldHelp();
-    $('#wClose').onclick = $('#wCancel').onclick = () => dlg.close();
+    $('#wClose').onclick = $('#wCancel').onclick = () => dlg.close(); const folder = wireFolder(g);
     $('#wCreate').onclick = act(async () => {
       if (gid === 'minecraft' && !$('#wEula').checked) { const l = $('#wEula').closest('label'); l.scrollIntoView({ block: 'center', behavior: 'smooth' }); l.classList.remove('flash'); void l.offsetWidth; l.classList.add('flash'); throw new Error('Tick the box to agree to the Minecraft EULA first.'); }
       if (isPack() && !(W.pack && $('#wPackVer') && $('#wPackVer').value)) throw new Error('Pick a modpack and version first.');
       const b = { game: gid, flavor: W.flavor, version: isPack() ? undefined : $('#wVer').value, name: $('#wName').value.trim(), port: Number($('#wPort').value), maxPlayers: Number($('#wMax').value),
         autoStart: $('#wBoot').checked, startAfterInstall: $('#wStart').checked, memoryMB: $('#wMem') ? Number($('#wMem').value) : undefined, eulaAccepted: gid === 'minecraft' ? $('#wEula').checked : undefined };
       b.options = Object.fromEntries($$('[data-cf]').map((x) => [x.dataset.cf, x.value.trim()]));
+      await folder.save();
       $('#wCreate').disabled = true; $('#wCreate').textContent = 'Creating…';
       let i;
       try {
@@ -1290,10 +1306,12 @@ async function tabOptions(s, el) {
   if (g.defaults.memoryMB) F.push(['memoryMB', 'Memory (MB of RAM)', 'num']);
   if (s.game === 'minecraft') F.push(['jvmArgs', 'Extra Java arguments', 'text'], ['eulaAccepted', 'I agree to the Minecraft EULA (aka.ms/MinecraftEULA)', 'bool']);
   if (['palworld', 'cs2', 'gmod', 'tf2', 'rust'].includes(s.game)) F.push(['launchArgs', 'Extra launch arguments', 'text']);
-  el.innerHTML = `<div class="card">${F.map(([k, l, t]) => `<div class="setrow"><label>${esc(l)}</label><div>${t === 'bool' ? `<input type="checkbox" class="toggle" data-o="${k}" data-type="bool" ${o[k] ? 'checked' : ''}>` : `<input type="${t === 'num' ? 'number' : 'text'}" data-o="${k}" data-type="${t}" value="${esc(o[k] ?? '')}">`}</div></div>`).join('')}</div>
+  el.innerHTML = `<div class="card">${F.map(([k, l, t]) => `<div class="setrow"><label>${esc(l)}</label><div>${t === 'bool' ? `<input type="checkbox" class="toggle" data-o="${k}" data-type="bool" ${o[k] ? 'checked' : ''}>` : `<input type="${t === 'num' ? 'number' : 'text'}" data-o="${k}" data-type="${t}" value="${esc(o[k] ?? '')}">`}</div></div>`).join('')}${g.gameFolder ? `<div class="setrow"><label>${esc(g.gameFolder.label)}</label><div>${folderField(g)}</div></div>` : ''}</div>
     <div class="row between" style="margin-top:12px"><button class="btn primary" id="os">Save options</button><button class="btn danger" id="del">Remove server…</button></div>
     <p class="muted small" style="margin-top:14px">Files: <code>${esc(o.dir)}</code></p>`;
+  const folder = wireFolder(g);
   $('#os').onclick = act(async () => {
+    await folder.save();
     const b = {}; $$('[data-o]').forEach((i) => b[i.dataset.o] = i.dataset.type === 'bool' ? i.checked : i.dataset.type === 'num' ? Number(i.value) : i.value);
     await api(`/api/i/${s.id}/options`, b); await refreshInstances(); render();
   }, 'Saved. Port/player/memory changes apply on next start.');
