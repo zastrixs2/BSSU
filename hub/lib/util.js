@@ -219,7 +219,7 @@ async function steamApp(app, dir, log, { branch, validate = true } = {}) {
 async function githubLatest(repo) {
   try {
     const r = await fetchJSON(`https://api.github.com/repos/${repo}/releases/latest`);
-    return { tag: r.tag_name, assets: r.assets.map((a) => ({ name: a.name, url: a.browser_download_url })) };
+    return { tag: r.tag_name, assets: r.assets.map((a) => ({ name: a.name, url: a.browser_download_url, digest: a.digest })) };
   } catch (e) {
     const r = await fetch(`https://github.com/${repo}/releases/latest`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) });
     const tag = (r.url.match(/\/releases\/tag\/([^?#]+)/) || [])[1]; if (!r.ok || !tag) throw new Error(`No download found for ${repo} (${e.message}).`);

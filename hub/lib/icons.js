@@ -12,7 +12,7 @@ const BUNDLED = path.join(__dirname, '..', 'public', 'gameicons');
 const SOURCES = {
   palworld: { steam: 1623730 },
   terraria: { steam: 105600 },
-  cs2: { steam: 730 }, gmod: { steam: 4000 }, tf2: { steam: 440 }, rust: { steam: 252490 }, zomboid: { steam: 108600 },
+  cs2: { steam: 730 }, gmod: { steam: 4000 }, tf2: { steam: 440 }, rust: { steam: 252490 }, zomboid: { steam: 108600 }, subnautica: { steam: 264710 },
   minecraft: { icon: 'https://www.minecraft.net/favicon.ico' },
   hytale: {},
 };

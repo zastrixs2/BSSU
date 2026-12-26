@@ -1,6 +1,6 @@
 # Brody's Server Setter Upper (BSSU)
 
-One app to run game servers on this PC: **Palworld**, **Minecraft**, **Terraria**, **Counter-Strike 2**, **Garry's Mod**, **Team Fortress 2**, **Rust**, **Project Zomboid** and **Hytale**.
+One app to run game servers on this PC: **Palworld**, **Minecraft**, **Terraria**, **Counter-Strike 2**, **Garry's Mod**, **Team Fortress 2**, **Rust**, **Project Zomboid**, **Hytale** and **Subnautica**.
 
 ## Open it
 - **Desktop / taskbar:** the **Brody's Server Setter Upper** shortcut (`E:\GameServers\hub\app\BSSU.exe`). To pin it, right-click the shortcut and choose **Pin to taskbar**.
@@ -41,6 +41,7 @@ Pick one in **Hub settings → Network**:
 - **Counter-Strike 2, Garry's Mod, Team Fortress 2:** choose a game mode when you make the server, or later in Settings. BSSU downloads the plugins, addons and map that mode needs. Choose **Modded** for community modes on Counter-Strike 2 and Team Fortress 2. Counter-Strike 2 needs a free Steam server token for internet play (game ID 730, at steamcommunity.com/dev/managegameservers).
 - **Rust:** plugins come from uMod and install while the server runs. **Configure** opens a plugin's settings as a form, and saving applies them right away. A new map under **Maps** is a wipe; the old map is kept.
 - **Project Zomboid:** pick a difficulty when you make the server. Every sandbox setting is in Settings. Workshop mods download on the next start, for you and your friends.
+- **Subnautica:** runs through the Nitrox mod and needs Subnautica installed on this PC (Steam, Epic Games or Microsoft Store). Everyone who joins needs the same Nitrox version, shown on the server's page.
 - **Hytale:** the server files come from Hytale and need your own account. BSSU shows the sign-in link at the top of the server's page. Mods come from CurseForge and need your CurseForge key.
 
 ## Modpacks

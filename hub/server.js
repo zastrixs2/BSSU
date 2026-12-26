@@ -10,7 +10,7 @@ const U = require('./lib/util');
 const C = require('./lib/content');
 
 const GAMES = { palworld: require('./games/palworld'), minecraft: require('./games/minecraft'), terraria: require('./games/terraria'),
-  cs2: require('./games/cs2'), gmod: require('./games/gmod'), tf2: require('./games/tf2'), rust: require('./games/rust'), zomboid: require('./games/zomboid'), hytale: require('./games/hytale') };
+  cs2: require('./games/cs2'), gmod: require('./games/gmod'), tf2: require('./games/tf2'), rust: require('./games/rust'), zomboid: require('./games/zomboid'), hytale: require('./games/hytale'), subnautica: require('./games/subnautica') };
 const HUB_FILE = path.join(U.DATA, 'hub.json');
 const INST_FILE = path.join(U.DATA, 'instances.json');
 const LOG_FILE = path.join(U.DATA, 'hub.log');
@@ -338,7 +338,7 @@ function publicInst(inst) {
   const flavor = g.flavors.find((f) => f.id === inst.flavor) || {};
   return { ...inst, secret: undefined, gameName: g.name, notice: g.notice ? g.notice(inst) : null, worldsUi: g.worldsUi || null, steamGame: !!g.update, canImport: !!g.modpack, liveContent: !!g.liveContent, extraPorts: g.extraPorts || null, portSpan: g.portSpan || 1, flavorName: flavor.name || inst.flavor, protocol: g.protocol, maxPlayersLimit: g.maxPlayersLimit, state: rt(inst.id).state,
     contentLabel: typeof g.content.label === 'function' ? g.content.label(inst) : g.content.label, quickCommands: g.quickCommands, help: g.help,
-    playerActions: g.playerActions || [], playerStats: !!g.playerStats, accept: g.content.accept, worldFields: g.worlds.createFields, installed: g.installed(inst) };
+    playerActions: g.playerActions || [], canBan: !g.access || !!g.access.bans, playerStats: !!g.playerStats, accept: g.content.accept, worldFields: g.worlds.createFields, installed: g.installed(inst) };
 }
 // Default port per game: the game's standard port unless the user changed it (Hub settings / installer -> hub.json defaultPorts).
 const defPort = (game) => Number((hub.defaultPorts || {})[game]) || GAMES[game].defaultPort;

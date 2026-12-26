@@ -6,7 +6,7 @@
 
 **Run game servers on your own PC, without touching a config file.**
 
-Palworld · Minecraft · Terraria · Counter-Strike 2 · Garry's Mod · Team Fortress 2 · Rust · Project Zomboid · Hytale
+Palworld · Minecraft · Terraria · Counter-Strike 2 · Garry's Mod · Team Fortress 2 · Rust · Project Zomboid · Hytale · Subnautica
 
 [![Download BSSU for Windows](https://img.shields.io/badge/Download-BSSU%20for%20Windows-4fb3ff?style=for-the-badge)](https://github.com/zastrixs2/BSSU/releases/latest/download/BSSU-Setup.exe)
 
@@ -44,6 +44,7 @@ Palworld · Minecraft · Terraria · Counter-Strike 2 · Garry's Mod · Team For
 | **Rust** | Vanilla, Oxide, Carbon | Over 1,400 one-click plugins | 6 GB |
 | **Project Zomboid** | Build 42, with Workshop mods | The game's own difficulty presets | 6 GB |
 | **Hytale** (early access) | Official, with CurseForge mods | | 4 GB |
+| **Subnautica** | Co-op through the Nitrox mod | | 60 MB, plus your own copy of the game |
 
 ## Screenshots
 
@@ -83,7 +84,8 @@ Already have a copy from before updates were built in? Run the installer above o
 - **Counter-Strike 2** needs a free Steam server token before friends can join over the internet. Make one at [steamcommunity.com/dev/managegameservers](https://steamcommunity.com/dev/managegameservers) and paste it in the server's settings.
 - **Counter-Strike 2 without the 70 GB download:** if you already have CS2 in Steam, pick **Use my Counter-Strike 2** and BSSU runs the server from that copy. Valve's modes and Workshop maps only: plugins would change the game you play, so they are off.
 - **Hytale** needs your own Hytale account. BSSU shows the official sign-in link when you make a server. This part is new and hasn't been tested with a real account yet.
-- **Whitelist and bans:** each server's **Players** tab has a ban list, and a whitelist for games that have one (Minecraft, Terraria with TShock, Rust with plugins, Project Zomboid and Hytale). The whitelist stays off until you turn it on. Palworld, Counter-Strike 2, Garry's Mod and Team Fortress 2 have no whitelist: use a join password there.
+- **Subnautica** has no server of its own, so BSSU uses the free [Nitrox](https://nitrox.rux.gg) mod. You need Subnautica installed on the server PC (Steam, Epic Games or Microsoft Store), and every player needs the game and the same Nitrox version. This part is new and hasn't been tested with a running game yet.
+- **Whitelist and bans:** each server's **Players** tab has a ban list, and a whitelist for games that have one (Minecraft, Terraria with TShock, Rust with plugins, Project Zomboid and Hytale). The whitelist stays off until you turn it on. Palworld, Counter-Strike 2, Garry's Mod, Team Fortress 2 and Subnautica have no whitelist: use a join password there. Subnautica has no ban list either.
 - **RAM:** Palworld servers do best with 16 GB, Rust with 8 to 12 GB, and Minecraft and Project Zomboid usually need 4 to 8 GB.
 - **Privacy:** the control panel only opens on your own PC. BSSU has no account. It goes online to download games and mods, look up your public IP and check for updates.
 

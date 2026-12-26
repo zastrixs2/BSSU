@@ -13,7 +13,7 @@ A **local web control panel** for game servers on one Windows PC (Windows 11, No
 - Frontend: static files in `hub/public/` (`index.html`, `hub.css`, `hub.js`) in vanilla JS with hash routing. No build step.
 - Desktop app: `hub/app/BSSU.exe` is a tiny C# WinForms + WebView2 window that shows `http://localhost:8765`. Its icon comes from `hub/launcher/brand.jpg` (the user's picture), which is also `public/brand.png` (sidebar logo) and `public/favicon.ico`.
 - Installer: `dist/BSSU-Setup.exe` (source `hub/installer/Setup.cs`) is one exe with the hub and a portable Node.js embedded, for sending to friends. See section 13.
-- Games: one module per game in `hub/games/` (`palworld`, `minecraft`, `terraria`, `cs2`, `gmod`, `tf2`, `rust`, `zomboid`, `hytale`).
+- Games: one module per game in `hub/games/` (`palworld`, `minecraft`, `terraria`, `cs2`, `gmod`, `tf2`, `rust`, `zomboid`, `hytale`, `subnautica`).
 - Binds to `127.0.0.1:8765` only. It rejects requests whose `Host` header isn't localhost (DNS-rebinding guard) and rejects cross-origin POSTs. There's no login because it's local-only. **Don't** bind to `0.0.0.0` without adding authentication.
 
 ## 2. Folder layout (`E:\GameServers`)
@@ -162,6 +162,13 @@ Optional keys: `letter`, `color`, `steamIcon`; `portSpan` (how many ports in a r
 - App 380870, Build 42, with its own Java. All server data is in `<server>/Zomboid`. Ports: game, +1. `UPnP=false`, so BSSU never opens router ports.
 - The Settings page is made from the game's own `.ini` and `SandboxVars.lua` comments and its language files.
 - Mods: `WorkshopItems=` gets the Workshop id and `Mods=` the mod id written as `\\id` (Build 42). The server downloads them itself.
+
+### Subnautica (`games/subnautica.js`)
+- Nitrox's server (GitHub release, checksum checked) lives once per version in `tools/nitrox/<version>`; `inst.nitrox` says which one a server uses. Needs .NET 9 (`ensureDotnet(9)`).
+- It reads the world from an installed Subnautica. BSSU looks for Steam, Epic and Microsoft Store copies, or `SUBNAUTICA_INSTALLATION_PATH`, and never writes there. A `PreferredGamePath` in `HKCU\SOFTWARE\Nitrox` (set by Nitrox's launcher) wins over the folder BSSU passes.
+- `--data-path` keeps worlds in `<server>/data/saves/<world>`, each with its own `server.cfg`. `SavesFolderDir` in that registry key would override it, so `launch` refuses then.
+- Nitrox's defaults open the router port and make players from 127.0.0.1 admins (everyone, behind a tunnel). BSSU writes both as off.
+- **Not tested with a running game yet:** starting, players, kick and stop follow Nitrox 1.8.1.0's source code.
 
 ### Hytale (`games/hytale.js`)
 - Uses Hytale's official downloader and the server's own sign-in; `notice` shows the link. **Never sign in for the owner.** Not tested with a real account yet.

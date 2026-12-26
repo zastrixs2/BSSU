@@ -28,7 +28,8 @@ class Game {
   public override string ToString() { return Name; }
   static Game G(string id, string name, string proto, int port, bool two = false) { return new Game { Id = id, Name = name, Protocol = proto, Port = port, Two = two }; }
   public static readonly Game[] All = { G("minecraft", "Minecraft", "TCP", 25565), G("palworld", "Palworld", "UDP", 8211), G("terraria", "Terraria", "TCP", 7777), G("cs2", "Counter-Strike 2", "UDP", 27015), G("gmod", "Garry's Mod", "UDP", 27015),
-    G("tf2", "Team Fortress 2", "UDP", 27015), G("rust", "Rust", "UDP", 28015, true), G("zomboid", "Project Zomboid", "UDP", 16261, true), G("hytale", "Hytale", "UDP", 5520) };
+    G("tf2", "Team Fortress 2", "UDP", 27015), G("rust", "Rust", "UDP", 28015, true), G("zomboid", "Project Zomboid", "UDP", 16261, true), G("hytale", "Hytale", "UDP", 5520),
+    G("subnautica", "Subnautica", "UDP", 11000) };
 }
 static class Program {
   [STAThread]
@@ -405,7 +406,7 @@ class Wizard : Form {
     var browse = new Button { Text = "Browse…", Bounds = new Rectangle(460, 42, 104, 30), FlatStyle = FlatStyle.Flat, BackColor = Panel2 };
     browse.Click += (s, e) => { using (var f = new FolderBrowserDialog { SelectedPath = dirBox.Text, Description = "Choose where to install BSSU" }) if (f.ShowDialog(this) == DialogResult.OK) dirBox.Text = Path.Combine(f.SelectedPath, f.SelectedPath.EndsWith("GameServers") ? "" : "GameServers").TrimEnd('\\'); };
     p.Controls.Add(browse);
-    Text_(p, "What you get:\n• Servers for Palworld, Minecraft, Terraria, Counter-Strike 2, Garry's Mod, Team Fortress 2, Rust, Project Zomboid and Hytale\n• One-click mods, plugins and modpacks, worlds, backups, live console\n• No admin rights needed. No game is downloaded now: each server gets only what it needs when you create it.", 100, 140, true);
+    Text_(p, "What you get:\n• Servers for Palworld, Minecraft, Terraria, Counter-Strike 2, Garry's Mod, Team Fortress 2, Rust, Project Zomboid, Hytale and Subnautica\n• One-click mods, plugins and modpacks, worlds, backups, live console\n• No admin rights needed. No game is downloaded now: each server gets only what it needs when you create it.", 100, 140, true);
   }
 
   void BuildNetwork(Panel p) {

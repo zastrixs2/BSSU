@@ -288,6 +288,33 @@ const HYTALE = {
   'Defaults.GameMode': ['Adventure is normal survival play. Creative gives unlimited blocks and flying.'],
 };
 
+const SUBNAUTICA = {
+  GameMode: ['Survival has food and water. Freedom has neither. In Hardcore, a player who dies is out for good. Creative has no dangers and free building. Players who already joined keep their old mode: type changeservergamemode in the Console to change everyone.'],
+  ServerPassword: ['Players must type this to join. Leave it empty for no password.'],
+  MaxConnections: ['Most players online at once. More players need more memory and internet speed.', [2, 8]],
+  KeepInventoryOnDeath: ['Players keep everything they carry when they die.'],
+  PvPEnabled: ['Players can damage each other. Turn it off for friendly co-op.'],
+  SaveInterval: ['How often the world is saved while someone is playing. Shorter loses less after a crash, but big worlds can stutter on each save.', [60, 600], 120],
+  AdminPassword: ['Type /login and this password in the game chat to become an admin. Only give it to people you trust.'],
+  ServerPort: ['The port players connect to.'],
+  DefaultPlayerPerm: ['What every player may do when they join. Moderators can kick and use cheats. Admins can do everything. Normal player is the safe choice.'],
+  LocalhostIsAdmin: ['Makes anyone joining from this PC an admin. Leave it off if friends join through a tunnel such as playit.gg, because they would all become admins.'],
+  SafeBuilding: ['Refuses building steps that no longer match the server, which keeps bases from breaking. Leave it on.'],
+  LANDiscoveryEnabled: ['Lets players in your home see the server in Nitrox without typing the address.'],
+  AutoPortForward: ['Asks your router to open the port by itself, so friends outside your home can join. Not every router allows it.'],
+  CreateFullEntityCache: ['Loads the whole map once at the next start, which can take several minutes. New areas load faster for players afterwards.'],
+  DisableAutoSave: ['Stops saving while people play. The world is then only saved when the server stops.'],
+  DisableAutoBackup: ["BSSU already makes backups, so Nitrox's own are off to save space."],
+  MaxBackups: ["How many of its own backups Nitrox keeps, when they are turned on.", [5, 20], 10],
+  InitialSyncTimeout: ['How long a player may take to load in before being dropped. Raise it if slow PCs get kicked while joining.', [120, 300], 120],
+  DefaultOxygenValue: ['Seconds of air a new player starts with.', [45, 90], 45],
+  DefaultMaxOxygenValue: ['Most seconds of air a new player can hold without tanks.', [45, 90], 45],
+  DefaultHealthValue: ['Health a new player starts with. 100 is full.', [50, 100], 80],
+  DefaultHungerValue: ['Food a new player starts with. 100 is full.', [50, 100], 50.5],
+  DefaultThirstValue: ['Water a new player starts with. 100 is full.', [50, 100], 90.5],
+  DefaultInfectionValue: ['How infected new players are, which is part of the story. Keep 0.1. At 0 they start cured.', [0.1, 0.1], 0.1],
+};
+
 const PZ = {
   ChatStreams: ['Which chat channels players can use, as short codes: s say, r radio, a admin, w whisper, y shout, sh safehouse, f faction, all general.'],
   UsernameDisguises: ["Masks and other face covers hide a player's name from others."],
@@ -326,7 +353,7 @@ const PZ = {
   'sb.ZombieLore.DoorOpeningPercentage': ['Share of zombies that can open doors.', [0, 25], 0],
 };
 
-const GAMES = { palworld: PAL, minecraft: MC, cs2: SRC, gmod: SRC, tf2: SRC, rust: RUST, terraria: TERRARIA, hytale: HYTALE, zomboid: PZ };
+const GAMES = { palworld: PAL, minecraft: MC, cs2: SRC, gmod: SRC, tf2: SRC, rust: RUST, terraria: TERRARIA, hytale: HYTALE, zomboid: PZ, subnautica: SUBNAUTICA };
 
 // Neat ends for ranges made from a normal value (Project Zomboid gives the normal value of each number).
 const neat = (n) => (n >= 100 ? Math.round(n / 10) * 10 : n >= 10 ? Math.round(n) : Math.round(n * 100) / 100);
