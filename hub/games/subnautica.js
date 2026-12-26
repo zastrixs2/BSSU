@@ -125,6 +125,7 @@ const player = (id) => { const n = String(id || '').trim(); if (!/^[A-Za-z0-9._-
 
 const mod = {
   id: 'subnautica', name: 'Subnautica', letter: 'S', color: '#1f9fc4',
+  unofficial: true, // shown under "Not official": the server is made by modders
   description: 'Subnautica co-op through the Nitrox mod. Needs Subnautica installed on this PC.',
   howto: 'Everyone needs Subnautica and the free Nitrox mod (nitrox.rux.gg), in the same version as the server. Start the game from Nitrox, choose Multiplayer, add the server with its address and port, then join.',
   sizeNote: 'about 60 MB, plus your own copy of Subnautica',

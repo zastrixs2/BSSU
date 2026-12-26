@@ -164,6 +164,7 @@ Optional keys: `letter`, `color`, `steamIcon`; `portSpan` (how many ports in a r
 - Mods: `WorkshopItems=` gets the Workshop id and `Mods=` the mod id written as `\\id` (Build 42). The server downloads them itself.
 
 ### Subnautica (`games/subnautica.js`)
+- `unofficial: true` puts a game in the "Not official" section on the home page and in the sidebar.
 - Nitrox's server (GitHub release, checksum checked) lives once per version in `tools/nitrox/<version>`; `inst.nitrox` says which one a server uses. Needs .NET 9 (`ensureDotnet(9)`).
 - It reads the world from an installed Subnautica. The owner can choose the folder (`gameFolder` in the module, saved in `hub/data/gamefolders.json`, `/api/games/:game/folder`); otherwise BSSU looks for Steam, Epic and Microsoft Store copies, or `SUBNAUTICA_INSTALLATION_PATH`, and never writes there. A `PreferredGamePath` in `HKCU\SOFTWARE\Nitrox` (set by Nitrox's launcher) wins over the folder BSSU passes.
 - `--data-path` keeps worlds in `<server>/data/saves/<world>`, each with its own `server.cfg`. `SavesFolderDir` in that registry key would override it, so `launch` refuses then.

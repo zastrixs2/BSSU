@@ -154,12 +154,14 @@ function fillUpdate() {
 // ---------------------------------------------------------------- sidebar
 function renderTree() {
   const r = S.route;
-  $('#tree').innerHTML = S.games.map((g) => {
+  const branch = (g) => {
     const servers = S.instances.filter((i) => i.game === g.id);
     return `<div class="tgame"><a href="#/g/${g.id}" class="${r.view === 'game' && r.id === g.id ? 'active' : ''}">${gicon(g.id)} ${esc(g.name)}</a>
       ${servers.map((s) => `<a class="tsrv ${r.view === 'server' && r.id === s.id ? 'active' : ''}" data-srv="${s.id}" href="#/s/${s.id}/overview"><span class="dot ${stateOf(s.id)}"></span><span class="nm">${esc(s.name)}</span></a>`).join('')}
       <a class="tadd" href="#/g/${g.id}" data-new="${g.id}">+ New server</a></div>`;
-  }).join('');
+  };
+  const extra = S.games.filter((g) => g.unofficial);
+  $('#tree').innerHTML = S.games.filter((g) => !g.unofficial).map(branch).join('') + (extra.length ? `<div class="tsection">Not official</div>${extra.map(branch).join('')}` : '');
   $$('[data-new]').forEach((a) => a.onclick = (e) => { e.preventDefault(); openWizard(a.dataset.new); });
 }
 
@@ -185,17 +187,20 @@ window.addEventListener('hashchange', render);
 
 // ---------------------------------------------------------------- home: pick a game
 function renderHome() {
-  main.innerHTML = `
-    <h1>Your game servers</h1>
-    <p class="muted" style="margin:6px 0 20px">Pick a game to see its servers, or create a new one in a couple of clicks.</p>
-    <div class="cards">${S.games.map((g) => {
+  const gameCard = (g) => {
       const servers = S.instances.filter((i) => i.game === g.id);
       const running = servers.filter((s) => stateOf(s.id) === 'running').length;
       const art = S.hub.icons && S.hub.icons[g.id] && S.hub.icons[g.id].header;
       return `<div class="card gamecard${art ? ' hasart' : ''}" data-go="#/g/${g.id}">${art ? `<div class="gameart" style="background-image:url(/icons/${g.id}-header)"></div>` : ''}${gicon(g.id, true)}
         <div style="flex:1"><h2 style="margin:0 0 4px">${esc(g.name)}</h2><div class="muted small">${esc(g.description)}</div>
         <div class="row" style="margin-top:10px"><span class="tag">${servers.length} server${servers.length === 1 ? '' : 's'}</span>${running ? `<span class="tag on">${running} running</span>` : ''}</div></div></div>`;
-    }).join('')}</div>
+  };
+  const extra = S.games.filter((g) => g.unofficial);
+  main.innerHTML = `
+    <h1>Your game servers</h1>
+    <p class="muted" style="margin:6px 0 20px">Pick a game to see its servers, or create a new one in a couple of clicks.</p>
+    <div class="cards">${S.games.filter((g) => !g.unofficial).map(gameCard).join('')}</div>
+    ${extra.length ? `<h2 style="margin:28px 0 4px">Not official</h2><p class="muted small" style="margin:0 0 12px">These servers are made by modders, not by the game's makers.</p><div class="cards">${extra.map(gameCard).join('')}</div>` : ''}
     <h2 style="margin-top:28px">All servers</h2>
     ${S.instances.length ? serverCards(S.instances) : '<div class="card empty">No servers yet. Pick a game above to create one.</div>'}`;
   bindCommon();
