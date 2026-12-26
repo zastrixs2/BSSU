@@ -21,7 +21,7 @@ Palworld · Minecraft · Terraria · Counter-Strike 2 · Garry's Mod · Team For
 
 | | |
 |---|---|
-| **Nine games, one app** | See the table below. A game is only downloaded when you make a server for it. |
+| **Ten games, one app** | See the table below. A game is only downloaded when you make a server for it. |
 | **Game modes ready to go** | Pick Prop Hunt, TTT, DarkRP, Dodgeball, Retakes, 1v1 Arenas and more from a list. BSSU gets the plugins and map. |
 | **One-click mods** | Search, filter, sort and install mods and plugins from Modrinth, CurseForge, Hangar, Spigot, Thunderstore, uMod, GitHub and the Steam Workshop. Turn them off, configure them or remove them later. |
 | **Modpacks** | Pick a Minecraft pack and version while creating the server. BSSU sets up the loader, Minecraft version and mods. |
@@ -44,7 +44,14 @@ Palworld · Minecraft · Terraria · Counter-Strike 2 · Garry's Mod · Team For
 | **Rust** | Vanilla, Oxide, Carbon | Over 1,400 one-click plugins | 6 GB |
 | **Project Zomboid** | Build 42, with Workshop mods | The game's own difficulty presets | 6 GB |
 | **Hytale** (early access) | Official, with CurseForge mods | | 4 GB |
-| **Subnautica** | Co-op through the Nitrox mod | | 60 MB, plus your own copy of the game |
+
+### Not official
+
+These servers are made by modders, not by the game's makers.
+
+| Game | Server types | Ready-made modes | Download size |
+|---|---|---|---|
+| **Subnautica** | Co-op through the [Nitrox](https://nitrox.rux.gg) mod | | 60 MB, plus your own copy of the game |
 
 ## Screenshots
 
