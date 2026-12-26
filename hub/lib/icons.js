@@ -1,5 +1,5 @@
 // Real game icons/art, downloaded once from the official sources and cached in data/icons (works offline afterwards).
-// Steam games: Steam's public app info (icon + store header). Minecraft: minecraft.net favicon.
+// Steam games: the game's own desktop icon from Steam (`ico`, up to 256 px), or the 32 px community icon if that's gone, plus the store header. Minecraft: minecraft.net favicon.
 // The UI falls back to the coloured letter badge if a file is missing.
 'use strict';
 const fs = require('fs');
@@ -10,9 +10,11 @@ const DIR = path.join(U.DATA, 'icons');
 // Icons that ship with BSSU win over downloaded ones: Hytale is not on Steam, and Steam's Project Zomboid icon is tiny.
 const BUNDLED = path.join(__dirname, '..', 'public', 'gameicons');
 const SOURCES = {
-  palworld: { steam: 1623730 },
-  terraria: { steam: 105600 },
-  cs2: { steam: 730 }, gmod: { steam: 4000 }, tf2: { steam: 440 }, rust: { steam: 252490 }, zomboid: { steam: 108600 }, subnautica: { steam: 264710 },
+  palworld: { steam: 1623730, ico: '22a20bdaa6d782f60caa45eb7b02fc2411dcd988' },
+  terraria: { steam: 105600, ico: 'a4ce7b163832f35ffcbf560ca40974bccd5d4cd5' },
+  cs2: { steam: 730, ico: '324b323045b09bace182f928f4104dfcd93cb7f3' }, gmod: { steam: 4000, ico: '68078a0db9730232d72798ff40edda3fa38c512c' },
+  tf2: { steam: 440, ico: 'f568912870a4684f9ec76277a1a404dda6bab213' }, rust: { steam: 252490, ico: 'acf87ad23570b3c81f8c9cfc19544a07edd8b632' },
+  subnautica: { steam: 264710, ico: '33576b78a79e5ffa345253b190b03fe90dd47612' }, zomboid: { steam: 108600 },
   minecraft: { icon: 'https://www.minecraft.net/favicon.ico' },
   hytale: {},
 };
@@ -26,8 +28,20 @@ const find = (game, kind) => {
   return null;
 };
 
+// The sharp icon. Replaces the small one that older BSSU versions downloaded; if it can't be had, the small one stays.
+async function sharp(game, s) {
+  const out = path.join(DIR, `${game}-icon.ico`); if (!s.ico || fs.existsSync(out)) return;
+  const tmp = path.join(DIR, `new-${game}.tmp`);
+  try {
+    await U.download(`https://shared.steamstatic.com/community_assets/images/apps/${s.steam}/${s.ico}.ico`, tmp);
+    if (fs.readFileSync(tmp).readUInt32LE(0) !== 0x10000) throw new Error('not an icon');
+    fs.renameSync(tmp, out); fs.rmSync(path.join(DIR, `${game}-icon.jpg`), { force: true });
+  } catch { fs.rmSync(tmp, { force: true }); }
+}
+
 async function ensure() {
   fs.mkdirSync(DIR, { recursive: true });
+  await Promise.all(Object.entries(SOURCES).map(([g, s]) => sharp(g, s)));
   const steamIds = Object.entries(SOURCES).filter(([g, s]) => s.steam && !find(g, 'icon'));
   let steamIcons = {};
   if (steamIds.length) {

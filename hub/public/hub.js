@@ -190,8 +190,7 @@ function renderHome() {
   const gameCard = (g) => {
       const servers = S.instances.filter((i) => i.game === g.id);
       const running = servers.filter((s) => stateOf(s.id) === 'running').length;
-      const art = S.hub.icons && S.hub.icons[g.id] && S.hub.icons[g.id].header;
-      return `<div class="card gamecard${art ? ' hasart' : ''}" data-go="#/g/${g.id}">${art ? `<div class="gameart" style="background-image:url(/icons/${g.id}-header)"></div>` : ''}${gicon(g.id, true)}
+      return `<div class="card gamecard" data-go="#/g/${g.id}">${gicon(g.id, true)}
         <div style="flex:1"><h2 style="margin:0 0 4px">${esc(g.name)}</h2><div class="muted small">${esc(g.description)}</div>
         <div class="row" style="margin-top:10px"><span class="tag">${servers.length} server${servers.length === 1 ? '' : 's'}</span>${running ? `<span class="tag on">${running} running</span>` : ''}</div></div></div>`;
   };

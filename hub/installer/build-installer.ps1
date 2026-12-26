@@ -35,7 +35,7 @@ Remove-Item $stage -Recurse -Force
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $out = Join-Path $dist 'BSSU-Setup.exe'
 $fw  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-& $csc /nologo /target:winexe /optimize+ /platform:anycpu "/out:$out" "/win32icon:$(Join-Path $hub 'launcher\hub.ico')" `
+& $csc /nologo /target:winexe /optimize+ /platform:anycpu "/out:$out" "/win32icon:$(Join-Path $hub 'launcher\hub.ico')" "/win32manifest:$(Join-Path $here 'setup.manifest')" `
   "/resource:$zip,payload.zip" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll `
   "/r:$fw\System.IO.Compression.FileSystem.dll" "/r:$fw\System.Web.Extensions.dll" (Join-Path $here 'Setup.cs')
 if ($LASTEXITCODE) { throw "csc failed ($LASTEXITCODE)" }

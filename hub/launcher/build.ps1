@@ -36,8 +36,15 @@ foreach ($p in $pngs) { $s = $p[0]; $b = if ($s -ge 256) { 0 } else { $s }; $bw.
 foreach ($p in $pngs) { $bw.Write($p[1]) }; $bw.Close()
 Copy-Item $ico (Join-Path $hub 'public\favicon.ico') -Force
 
-Copy-Item "$sdk\lib\net462\Microsoft.Web.WebView2.Core.dll", "$sdk\lib\net462\Microsoft.Web.WebView2.WinForms.dll", "$sdk\runtimes\win-x64\native\WebView2Loader.dll" $app -Force
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize "/win32icon:$ico" "/out:$app\BSSU.exe" `
+foreach ($f in "$sdk\lib\net462\Microsoft.Web.WebView2.Core.dll", "$sdk\lib\net462\Microsoft.Web.WebView2.WinForms.dll", "$sdk\runtimes\win-x64\native\WebView2Loader.dll") {
+  $to = Join-Path $app (Split-Path $f -Leaf) # only when changed: an open BSSU holds these files
+  if (-not (Test-Path $to) -or (Get-FileHash $f).Hash -ne (Get-FileHash $to).Hash) { Copy-Item $f $to -Force }
+}
+# BSSU may be open: Windows lets a running program be moved, not overwritten. The open window keeps working; the next start is the new one.
+$old = Join-Path $hub 'data\BSSU-old.exe'
+Remove-Item $old -Force -ErrorAction SilentlyContinue
+if (Test-Path "$app\BSSU.exe") { Move-Item "$app\BSSU.exe" $old -Force }
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize "/win32icon:$ico" "/win32manifest:$PSScriptRoot\app.manifest" "/out:$app\BSSU.exe" `
   /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$app\Microsoft.Web.WebView2.Core.dll" "/r:$app\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\GameServerHub.cs"
-if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+if ($LASTEXITCODE -ne 0) { if (Test-Path $old) { Move-Item $old "$app\BSSU.exe" -Force }; throw "Build failed" }
 "Built $app\BSSU.exe"

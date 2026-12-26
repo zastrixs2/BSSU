@@ -393,6 +393,8 @@ class Wizard : Form {
     next.Click += (s, e) => Next();
     cancel.Click += (s, e) => Close();
     AcceptButton = next;
+    // Sizes above are for 100%. Make them fit the screen's scale (setup.manifest makes Windows leave that to us).
+    AutoScaleDimensions = new SizeF(96f, 96f); AutoScaleMode = AutoScaleMode.Dpi; PerformAutoScale();
     if (Installer.ExistingDir() != null) ShowUpdate(Installer.ExistingDir()); else Show(0);
   }
 
@@ -477,7 +479,7 @@ class Wizard : Form {
   }
 
   static readonly string[] Titles = { "Install Brody's Server Setter Upper", "How will friends join?", "Options", "Installing…", "All done!", "Update Brody's Server Setter Upper" };
-  static readonly string[] Subs = { "Host servers for nine games from one app.", "You can change this later in the hub (Hub settings → Network).", "", "This takes a few seconds.", "", "" };
+  static readonly string[] Subs = { "Host servers for ten games from one app.", "You can change this later in the hub (Hub settings → Network).", "", "This takes a few seconds.", "", "" };
 
   void Show(int i) {
     page = i;

@@ -55,6 +55,15 @@ static class Program
         }
     }
 
+    // How much bigger this window's screen draws things: 1 at 100%, 1.25 at 125%. app.manifest makes Windows leave the scaling to us.
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr hwnd);
+    static float ScaleOf(Control c)
+    {
+        try { uint d = GetDpiForWindow(c.Handle); if (d > 0) return d / 96f; } catch { } // Windows before 10 1607
+        using (var g = c.CreateGraphics()) return g.DpiX / 96f;
+    }
+
     // Startup screen: logo, name and a moving bar, shown until the page says it's ready. Uses the colours of the last used theme.
     class Splash : Panel
     {
@@ -69,19 +78,20 @@ static class Program
             timer.Interval = 16; timer.Tick += (s, e) => { pos = (pos + 0.012f) % 1f; Invalidate(BarArea()); }; timer.Start();
         }
         protected override void Dispose(bool d) { if (d) { timer.Dispose(); if (logo != null) logo.Dispose(); } base.Dispose(d); }
-        int Top0() { return Math.Max(20, (Height - 300) / 2); }
-        Rectangle BarArea() { return new Rectangle((Width - 220) / 2, Top0() + 262, 220, 4); }
+        int S(float n) { return (int)Math.Round(n * ScaleOf(this)); }
+        int Top0() { return Math.Max(S(20), (Height - S(300)) / 2); }
+        Rectangle BarArea() { return new Rectangle((Width - S(220)) / 2, Top0() + S(262), S(220), S(4)); }
         public void Say(string s) { Status = s; Invalidate(); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
             int top = Top0(); Color soft = Color.FromArgb(150, ForeColor);
-            if (logo != null) g.DrawImage(logo, new Rectangle((Width - 144) / 2, top, 144, 144));
-            using (var big = new Font("Segoe UI Semibold", 17f)) TextRenderer.DrawText(g, "Brody's Server Setter Upper", big, new Rectangle(0, top + 162, Width, 36), ForeColor, TextFormatFlags.HorizontalCenter);
-            using (var small = new Font("Segoe UI", 10f)) using (var b = new SolidBrush(soft)) using (var f = new StringFormat { Alignment = StringAlignment.Center }) g.DrawString(Status, small, b, new RectangleF(0, top + 208, Width, 26), f);
+            if (logo != null) g.DrawImage(logo, new Rectangle((Width - S(144)) / 2, top, S(144), S(144)));
+            using (var big = new Font("Segoe UI Semibold", S(22.7f), GraphicsUnit.Pixel)) TextRenderer.DrawText(g, "Brody's Server Setter Upper", big, new Rectangle(0, top + S(162), Width, S(36)), ForeColor, TextFormatFlags.HorizontalCenter);
+            using (var small = new Font("Segoe UI", S(13.3f), GraphicsUnit.Pixel)) using (var b = new SolidBrush(soft)) using (var f = new StringFormat { Alignment = StringAlignment.Center }) g.DrawString(Status, small, b, new RectangleF(0, top + S(208), Width, S(26)), f);
             var r = BarArea(); g.SetClip(r);
             using (var track = new SolidBrush(Color.FromArgb(40, ForeColor))) g.FillRectangle(track, r);
-            using (var fill = new SolidBrush(Accent)) g.FillRectangle(fill, r.X - 80 + (int)(pos * (r.Width + 80)), r.Y, 80, r.Height);
+            using (var fill = new SolidBrush(Accent)) g.FillRectangle(fill, r.X - S(80) + (int)(pos * (r.Width + S(80))), r.Y, S(80), r.Height);
         }
     }
 
@@ -117,6 +127,29 @@ static class Program
             catch { }
         }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); PaintTitleBar(); }
+#pragma warning disable 649 // filled in by Windows
+        struct RECT { public int Left, Top, Right, Bottom; }
+#pragma warning restore 649
+        // Moved to a screen with another scale, or the scale changed while open: take the size Windows suggests, so it stays sharp and the same size to the eye.
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x02E0) // WM_DPICHANGED
+            {
+                var r = (RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(RECT));
+                SetBounds(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+                if (splash != null) splash.Invalidate();
+                m.Result = IntPtr.Zero; return;
+            }
+            base.WndProc(ref m);
+        }
+        // 1360 x 900 at 100%, bigger on scaled screens, and never bigger than the screen.
+        void FirstSize()
+        {
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Location = area.Location; float k = ScaleOf(this);
+            int w = Math.Min((int)(1360 * k), area.Width), h = Math.Min((int)(900 * k), area.Height);
+            SetBounds(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
+        }
         // The page sends "titlebar:#rrggbb:#rrggbb" (background, text) whenever the theme changes.
         void OnPageMessage(object s, CoreWebView2WebMessageReceivedEventArgs e)
         {
@@ -135,14 +168,16 @@ static class Program
         public HubForm()
         {
             Text = "Brody's Server Setter Upper";
-            Width = 1360; Height = 900; StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual;
             BackColor = Color.FromArgb(14, 17, 21);
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            // The .ico holds every size, so the title bar and taskbar get a sharp one.
+            try { Icon = new Icon(Path.Combine(HubDir, "public", "favicon.ico"), 256, 256); } catch { try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { } }
             splash.ForeColor = barText;
             try { string[] t = File.ReadAllText(ThemeFile).Trim().Split(':'); BackColor = ColorTranslator.FromHtml(t[0]); splash.ForeColor = ColorTranslator.FromHtml(t[1]); splash.Accent = ColorTranslator.FromHtml(t[2]); barBack = BackColor; barText = splash.ForeColor; } catch { }
             splash.BackColor = BackColor; web.DefaultBackgroundColor = BackColor;
             web.Dock = DockStyle.Fill;
             Controls.Add(web); Controls.Add(splash); splash.BringToFront();
+            FirstSize();
             Load += async (s, e) => await Init();
         }
         async Task Init()

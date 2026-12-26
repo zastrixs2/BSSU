@@ -5,6 +5,11 @@
   font-family: "Segoe UI", system-ui, sans-serif; color-scheme: dark;
 }
 * { box-sizing: border-box; }
+/* slim scroll bars in the theme's colours */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border: 2px solid transparent; border-radius: 99px; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
 body { margin: 0; background: var(--bg); color: var(--text); display: flex; height: 100vh; overflow: hidden; font-size: 14px; }
 a { color: var(--accent); text-decoration: none; }
 nav#side { width: 236px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; overflow-y: auto; }
@@ -31,7 +36,7 @@ nav#side { width: 236px; flex: none; background: var(--panel); border-right: 1px
 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; display: inline-block; }
 .dot.running { background: var(--good); box-shadow: 0 0 6px var(--good); } .dot.starting, .dot.stopping, .dot.installing { background: var(--warn); } .dot.stopped { background: #59606b; }
-main { flex: 1; overflow: auto; padding: 22px 28px 40px; min-width: 0; }
+main { flex: 1; overflow: auto; padding: 22px 28px 64px; min-width: 0; }
 h1 { font-size: 22px; margin: 0; font-weight: 600; } h2 { font-size: 17px; margin: 0 0 12px; font-weight: 600; } h3 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
 .crumbs { color: var(--muted); font-size: 12.5px; margin-bottom: 6px; } .crumbs a { color: var(--muted); } .crumbs a:hover { color: var(--text); }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -131,13 +136,10 @@ textarea.editor { width: 100%; height: 55vh; font-family: Consolas, monospace; f
 .porttbl input { padding: 4px 8px; }
 
 
-/* real game icons + art */
+/* real game icons */
 .gicon.img { background: transparent; overflow: hidden; padding: 0; }
 .gicon.img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.gicon.img.minecraft img, .gicon.img.terraria img { image-rendering: pixelated; }
-.gamecard.hasart { position: relative; overflow: hidden; }
-.gamecard .gameart { position: absolute; inset: 0; background-size: cover; background-position: center; opacity: .18; pointer-events: none; mask-image: linear-gradient(90deg, transparent 0%, #000 70%); }
-.gamecard.hasart > * { position: relative; }
+.gicon.img.big.minecraft img { image-rendering: pixelated; }
 /* appearance editor */
 .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
 .preset { border: 2px solid var(--line); border-radius: var(--r); padding: 8px; cursor: pointer; background: var(--panel2); color: var(--text); text-align: left; font: inherit; }
